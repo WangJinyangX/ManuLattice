@@ -95,6 +95,54 @@ class CandidateMetadataTest(unittest.TestCase):
             validate_scan_report({**report, "Results": [{**report["Results"][0], "Secrets": None}]},
                                  name, INPUTS, DIGEST)
 
+    def test_secret_only_filesystem_scan_also_reports_package_inventory(self):
+        name = "api-archive-scan.json"
+        report = fixture_report(name)
+        # Trivy v0.77.0 lists packages in JSON by default, which enables its
+        # SBOM inventory even with --scanners secret. These are synthetic
+        # package records using the official result schema, not scan findings.
+        package = {"Name": "example", "Version": "1", "FilePath": "synthetic-private-path"}
+        language = {"Target": "synthetic-java-inventory", "Class": "lang-pkgs", "Type": "pom",
+                    "Packages": [package]}
+        os = {"Target": "synthetic-os-inventory", "Class": "os-pkgs", "Type": "alpine",
+              "Packages": [package]}
+        secret = {"Target": "synthetic-secret-target", "Class": "secret"}
+        report["Results"] = [language, os, secret]
+        report["Metadata"] = {"ImageConfig": {"env": ["synthetic-sensitive-field"]}}
+        summary = validate_scan_report(report, name, INPUTS, DIGEST)
+        self.assertEqual(summary["resultCount"], 3)
+        self.assertEqual(summary["scanners"], ["secret"])
+        for value in ("synthetic-private-path", "synthetic-java-inventory", "synthetic-os-inventory",
+                      "synthetic-secret-target", "synthetic-sensitive-field", "example"):
+            self.assertNotIn(value, json.dumps(summary))
+        # OS scan source permits a detected OS with no installed packages;
+        # Go omitempty then omits Packages. Language inventory requires packages.
+        empty_os = {key: value for key, value in os.items() if key != "Packages"}
+        self.assertEqual(validate_scan_report({**report, "Results": [empty_os]}, name, INPUTS, DIGEST)
+                         ["resultCount"], 1)
+        invalid = [
+            {**language, "Class": "unknown"}, {**language, "Class": "config"},
+            {**language, "Type": "alpine"}, {**os, "Type": "pom"}, {**language, "Type": "unknown"},
+            {**language, "Packages": []}, {**language, "Packages": None},
+            {**language, "Packages": [None]}, {**language, "Packages": [{}]},
+            {**language, "Packages": "not-a-list"},
+            {key: value for key, value in language.items() if key != "Packages"},
+            {**os, "Packages": None}, {**os, "Packages": [{}]},
+            {**language, "Target": 42}, {**language, "Target": ""},
+            {**secret, "Packages": [package]}, {**language, "Class": "custom"},
+            {**secret, "Type": "pom"}, {**secret, "Type": None},
+            {**language, "MisconfSummary": {}}, {**language, "MisconfSummary": None},
+        ]
+        for key in ("Secrets", "Vulnerabilities", "Misconfigurations", "Licenses", "CryptoFindings",
+                    "ExperimentalModifiedFindings", "CryptoAssets", "CustomResources"):
+            invalid.extend([{**language, key: [{"fixture": True}]}, {**language, key: None}])
+        for item in invalid:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                validate_scan_report({**report, "Results": [item]}, name, INPUTS, DIGEST)
+        for changes in ({"ArtifactName": "other"}, {"ArtifactType": "container_image"}, {"Results": None}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_scan_report({**report, **changes}, name, INPUTS, DIGEST)
+
     def test_receipt_required_for_valid_clean_fs_report_and_report_hash(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
