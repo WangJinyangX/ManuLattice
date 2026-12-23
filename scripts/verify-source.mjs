@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import assert from 'node:assert/strict'
 import { evaluateInvestigations, evaluationModels } from '../agent/evaluation/agent-eval.mjs'
+import { verifyWebProductionSbomFile } from './verify-web-sbom.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const flags = process.argv.slice(2)
@@ -117,6 +118,14 @@ try {
   assert.equal(docker(['inspect', '-f', '{{index .Config.Labels "com.docker.compose.project"}}', web],
     { capture: true }).trim(), project)
   assert.equal(compose(['port', 'web', '8080'], { capture: true }).trim(), '127.0.0.1:' + port)
+  const expectedWebImage = docker(['image', 'inspect', '--format', '{{.Id}}', env.MANULATTICE_WEB_IMAGE],
+    { capture: true }).trim()
+  assert.equal(docker(['inspect', '--format', '{{.Image}}', web], { capture: true }).trim(), expectedWebImage)
+  const verificationDirectory = join(root, '.local', 'ops', project)
+  mkdirSync(verificationDirectory, { recursive: true })
+  const webSbom = join(verificationDirectory, 'web-production.spdx.json')
+  docker(['cp', `${web}:/usr/share/licenses/manulattice/web-production.spdx.json`, webSbom])
+  console.log(`Verified ${verifyWebProductionSbomFile(webSbom, join(root, 'web', 'package-lock.json'))} required Web production lock entries.`)
   const db = compose(['ps', '-q', 'db'], { capture: true }).trim()
   assert.match(docker(['inspect', '-f', '{{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}', db],
     { capture: true }), new RegExp(project + '_database_alpine:/var/lib/postgresql'))

@@ -82,28 +82,13 @@ jobs:
           (cd web && npx playwright install --with-deps chromium)
           node scripts/verify-source.mjs --images --agent-stub
           (cd web && npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org)
-      - name: Inventory the installed Web production dependencies
+      - name: Verify the Web production SBOM from the exact candidate image
         run: |
           set -euo pipefail
-          mkdir -p .local/web-production
-          cp web/package.json web/package-lock.json .local/web-production/
-          cd .local/web-production
-          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-          # npm 11's lockfile-only production report omits Vue. Inspect the installed
-          # tree without asking npm to resolve the deliberately absent dev tools.
-          npm pkg delete devDependencies
-          npm sbom --sbom-format=spdx > ../release/web-production.spdx.json
-          node <<'NODE'
-          const assert = require('node:assert/strict')
-          const { packages } = require('../release/web-production.spdx.json')
-          const { packages: locked } = require('./package-lock.json')
-          for (const [path, dep] of Object.entries(locked)) {
-            if (!path || dep.dev || dep.optional) continue
-            const name = dep.name ?? path.split('node_modules/').at(-1)
-            assert.ok(packages.some(p => p.name === name && p.versionInfo === dep.version),
-              `Missing Web dependency: ${name}@${dep.version}`)
-          }
-          NODE
+          web_container=$(docker create "$MANULATTICE_WEB_IMAGE")
+          trap 'docker rm "$web_container" >/dev/null' EXIT
+          docker cp "$web_container:/usr/share/licenses/manulattice/web-production.spdx.json" .local/release/web-production.spdx.json
+          node scripts/verify-web-sbom.mjs .local/release/web-production.spdx.json web/package-lock.json
       - name: Scan images and generate SBOMs
         env:
           SCANNER: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
