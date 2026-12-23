@@ -6,6 +6,7 @@ from unittest.mock import patch
 import httpx
 
 import app as module
+import provider
 
 
 TOKEN = "isolated-synthetic-contract-token"
@@ -107,7 +108,7 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(502)
 
         self.response = delayed
-        with patch.object(module, "MODEL_TIMEOUT", 0.02):
+        with patch.object(provider, "MODEL_TIMEOUT", 0.02):
             response = await self.client.post("/investigate", headers=self.headers, json=self.input)
         self.assertEqual(response.json()["status"], "TIMEOUT")
         self.assertEqual(len(self.calls), 1)

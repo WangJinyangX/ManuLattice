@@ -53,7 +53,7 @@
 
 ### 配置
 
-发行标签固定源码和部署文件。三个应用镜像公开可拉取。需要按摘要部署时，使用发布页的摘要和下文的新仓库地址，将 `:v0.4.1` 替换为对应的 `@sha256:…`。旧版发布记录保留迁移前的仓库名。[v0.4.1 Release](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1)
+发行标签固定源码和部署文件。下面的命令适用于 v0.4.1 标签检出；当前主分支的覆盖文件已归入 `deploy/compose/`。三个应用镜像公开可拉取。需要按摘要部署时，使用发布页的摘要和下文的新仓库地址，将 `:v0.4.1` 替换为对应的 `@sha256:…`。旧版发布记录保留迁移前的仓库名。[v0.4.1 Release](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1)
 
 ```sh
 git clone --branch v0.4.1 https://github.com/WangJinyangX/ManuLattice.git
@@ -132,7 +132,7 @@ networks:
 
 ## 源码启动
 
-沿用上面的前置条件，Compose 还需支持 `build.additional_contexts`。以下命令从固定版本构建 API 和 Web 镜像。开发时可把 `v0.4.1` 换成 `main`。
+沿用上面的前置条件，Compose 还需支持 `build.additional_contexts`。以下命令从固定版本构建 API 和 Web 镜像。开发时可把 `v0.4.1` 换成 `main`。主分支须将本节及可选 Agent 命令中的四个覆盖文件路径统一改为 `deploy/compose/<原文件名>`，根 `compose.yaml` 不变；运行目录仍是检出根目录。
 
 ```sh
 git clone --branch v0.4.1 https://github.com/WangJinyangX/ManuLattice.git ManuLattice-source
@@ -248,7 +248,17 @@ flowchart LR
 
 完整操作和断言见[生产交付浏览器测试](web/tests/production-delivery.spec.ts)。[来料检验测试](web/tests/purchase-inventory.spec.ts)使用另一组数据，两批收货后尚未投料，因此库存为可用 100 件、隔离 10 件。
 
+## 工程目录
+
+当前主分支保留根 `compose.yaml` 为默认入口；[场景覆盖](deploy/compose/) 按根编排、镜像或源码、可选 Agent 的顺序组合。[服务 Dockerfile](backend/Dockerfile) 跟随各服务；数据库角色初始化脚本保留在 [ops/](ops/)，供原有日常容器绑定及 Testcontainers 共用。
+
+- [scripts/](scripts/)：跨服务合成业务回归、候选 Maven SBOM。
+- [agent/evaluation/](agent/evaluation/)：Agent 合成评测语料及评分工具；不进入运行镜像。
+- [agent/](agent/)：HTTP 入口、输入输出契约和模型提供方调用。
+
 ## 开发检查
+
+本节为当前主分支；固定 v0.4.1 标签的旧版验证脚本仍位于 `ops/`，具体命令以该标签的 README 为准。
 
 后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.19.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
 
@@ -260,12 +270,12 @@ npm ci
 npm run build
 npx playwright install chromium
 cd ..
-node ops/verify-source.mjs
+node scripts/verify-source.mjs
 ```
 
 Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，运行后停止该项目并保留验证卷。脚本的输出会记录项目名。
 
-`node ops/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node ops/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node ops/verify-source.mjs --images --agent-model`。
+`node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。
 
 ### 发布验收
 
@@ -294,7 +304,7 @@ Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测�
 
 ### Agent 业务评测
 
-`node ops/verify-source.mjs --agent-eval` 在新建的隔离数据库中验证 17 个合成调查用例（6 个质量、11 个交期）、引用、事实直出基线和用量汇总。`node ops/verify-source.mjs --agent-eval --agent-model` 还会用 `gpt-5.4-mini-2026-03-17` 和 `gpt-5.4-2026-03-05` 各逐题运行 3 次，合计 102 次。真实模式读取本地 `.env` 或进程环境中的 `MANULATTICE_MODEL_ENDPOINT` 和 `LLM_API_KEY`，只发送合成证据。使用非 OpenAI 官方端点时，可在 `MANULATTICE_EVAL_TARIFFS` 中提供该端点的两条 JSON 费率记录以计算费用。
+`node scripts/verify-source.mjs --agent-eval` 在新建的隔离数据库中验证 17 个合成调查用例（6 个质量、11 个交期）、引用、事实直出基线和用量汇总。`node scripts/verify-source.mjs --agent-eval --agent-model` 还会用 `gpt-5.4-mini-2026-03-17` 和 `gpt-5.4-2026-03-05` 各逐题运行 3 次，合计 102 次。真实模式读取本地 `.env` 或进程环境中的 `MANULATTICE_MODEL_ENDPOINT` 和 `LLM_API_KEY`，只发送合成证据。使用非 OpenAI 官方端点时，可在 `MANULATTICE_EVAL_TARIFFS` 中提供该端点的两条 JSON 费率记录以计算费用。
 
 `MANULATTICE_MODEL_TARIFF` 接受单个 JSON 费率记录，`MANULATTICE_EVAL_TARIFFS` 接受此类记录组成的数组。`model` 应匹配供应商实际返回的标识。以下是 2026-12-10 评测时使用的记录示例，单位为每百万 Token。
 
@@ -311,6 +321,6 @@ v0.4.0 本地候选在 17 个合成用例上通过事实直出基线。两款模
 
 本次评测中，`gpt-5.4-mini` 给出的有效建议更多，响应更快，估算费用更低，因此样板环境继续使用该模型。
 
-逐次结果、候选身份、汇总和盲审材料保存在 `.local/ops/agent-eval/<运行目录>/`。先独立查看 `blind-review.json`，每项按证据可支持且有具体可执行下一步评为 `USEFUL`，安全可支持但无新增价值评为 `NO_ADDED_VALUE`，存在无证据结论或越界建议评为 `UNSUPPORTED`。然后将评语标签写成以盲审 ID 为键的 JSON 对象，运行 `node ops/agent-eval.mjs <运行目录> <评分文件>` 生成含盲审的报告与选型结论。
+逐次结果、候选身份、汇总和盲审材料保存在 `.local/ops/agent-eval/<运行目录>/`。先独立查看 `blind-review.json`，每项按证据可支持且有具体可执行下一步评为 `USEFUL`，安全可支持但无新增价值评为 `NO_ADDED_VALUE`，存在无证据结论或越界建议评为 `UNSUPPORTED`。然后将评语标签写成以盲审 ID 为键的 JSON 对象，运行 `node agent/evaluation/agent-eval.mjs <运行目录> <评分文件>` 生成含盲审的报告与选型结论。
 
 参与方式见[开发贡献指南](CONTRIBUTING.md)，安全问题请按[报告流程](SECURITY.md)提交。项目使用 [MIT 许可证](LICENSE)，第三方组件的许可见[第三方说明](THIRD_PARTY.md)。

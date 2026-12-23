@@ -1,4 +1,6 @@
 **
 !Dockerfile
 !app.py
+!contracts.py
+!provider.py
 !requirements.txt

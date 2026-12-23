@@ -9,10 +9,10 @@
 ```sh
 docker build --build-context project_legal=. -t manulattice-agent:ci agent
 docker run --rm --mount "type=bind,source=$PWD/agent/tests,target=/opt/tests,readonly" manulattice-agent:ci python -m unittest discover -s /opt/tests
-node ops/verify-source.mjs --agent-stub
+node scripts/verify-source.mjs --agent-stub
 ```
 
-涉及事实提取、证据引用或用量汇总时，再运行 `node ops/verify-source.mjs --agent-eval`。获得模型调用和费用授权后，可按[双模型评测说明](README.md#agent-业务评测)复核模型选型。
+涉及事实提取、证据引用或用量汇总时，再运行 `node scripts/verify-source.mjs --agent-eval`。获得模型调用和费用授权后，可按[双模型评测说明](README.md#agent-业务评测)复核模型选型。
 
 修改岗位工作台、目录搜索或追溯时，使用不同岗位的合成账号验证端到端操作。覆盖越权访问、首屏之外的目录记录，以及追溯条件变化或查询失败后旧结果是否隐藏。车间页面改动应检查窄屏和工厂时区。推送后按提交 SHA 核对[后端、Agent 契约和源码浏览器检查](.github/workflows/checks.yml)。
 

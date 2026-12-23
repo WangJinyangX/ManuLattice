@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import assert from 'node:assert/strict'
-import { evaluateInvestigations, evaluationModels } from './agent-eval.mjs'
+import { evaluateInvestigations, evaluationModels } from '../agent/evaluation/agent-eval.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const flags = process.argv.slice(2)
@@ -54,20 +54,20 @@ const env = {
 }
 assert.ok(env.MANULATTICE_API_IMAGE && env.MANULATTICE_WEB_IMAGE, 'Set API and Web candidate references for --images')
 const composeArgs = ['compose', '--project-name', project, '-f', 'compose.yaml', '-f',
-  imagesMode ? 'compose.images.yaml' : 'compose.source.yaml']
+  imagesMode ? 'deploy/compose/compose.images.yaml' : 'deploy/compose/compose.source.yaml']
 if (agentMode) {
   env.MANULATTICE_AGENT_TOKEN = randomBytes(32).toString('base64url')
   env.MANULATTICE_AGENT_IMAGE = imagesMode ? process.env.MANULATTICE_AGENT_IMAGE : `manulattice-agent:${project}`
   assert.ok(env.MANULATTICE_AGENT_IMAGE, 'Set the Agent candidate reference for --images')
-  composeArgs.push('-f', 'compose.agent.yaml')
-  if (!imagesMode) composeArgs.push('-f', 'compose.agent.source.yaml')
+  composeArgs.push('-f', 'deploy/compose/compose.agent.yaml')
+  if (!imagesMode) composeArgs.push('-f', 'deploy/compose/compose.agent.source.yaml')
   if (agentMode === '--agent-stub') {
     env.LLM_API_KEY = 'isolated-synthetic-provider-token'
     env.MANULATTICE_MODEL_ENDPOINT = 'http://model-fixture:8001/v1/chat/completions'
     env.MANULATTICE_MODEL_NAME = 'synthetic-model'
     env.MANULATTICE_MODEL_TARIFF = JSON.stringify({ model: 'synthetic-model', currency: 'USD',
       source: 'Synthetic fixture', asOf: '2026-12-10', input: '2', cachedInput: '0.5', output: '4' })
-    composeArgs.push('-f', 'ops/compose.agent.fixture.yaml')
+    composeArgs.push('-f', 'deploy/compose/compose.agent.fixture.yaml')
   } else {
     assert.ok(env.MANULATTICE_MODEL_ENDPOINT && env.MANULATTICE_MODEL_NAME && modelKey?.trim(),
       'Configure MANULATTICE_MODEL_ENDPOINT, MANULATTICE_MODEL_NAME and LLM_API_KEY in .env for real acceptance')
@@ -145,7 +145,7 @@ try {
     { capture: true, expectedFailure: true }), /different initialization parameters/)
 
   if (evaluation) {
-    const fixture = readFileSync(join(root, 'ops', 'agent-eval-fixture.sql'), 'utf8')
+    const fixture = readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'), 'utf8')
     compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       { capture: true, input: fixture })
     await evaluateInvestigations({ root, url, project, compose, docker, liveModels, env,
