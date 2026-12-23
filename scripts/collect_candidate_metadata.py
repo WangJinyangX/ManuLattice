@@ -197,6 +197,44 @@ def record_scan_receipt(root):
     })
 
 
+# Trivy v0.77.0 pkg/fanal/types/const.go defines these TargetType values.
+_FS_PACKAGE_TYPES = {
+    "os-pkgs": set("activestate alma alpine amazon azurelinux bottlerocket cbl-mariner centos centos-stream "
+                   "chainguard coreos debian echo fedora minimos opensuse opensuse-leap opensuse-tumbleweed "
+                   "oracle photon redhat rocky slem sles ubuntu wolfi".split()),
+    "lang-pkgs": set("bundler gemspec cargo composer composer-vendor npm bun nuget dotnet-core packages-props "
+                     "pip pipenv poetry uv pylock conda-pkg conda-environment python-pkg node-pkg yarn pnpm "
+                     "jar pom gradle sbt gobinary gomod javascript rustbinary conan cocoapods swift pub hex "
+                     "bitnami julia kubernetes eks gke aks rke ocp".split()),
+}
+
+
+def validate_fs_inventory(result):
+    # JSON list-all-pkgs defaults to true, so even --scanners secret enables
+    # the SBOM package inventory (Trivy v0.77.0 flag/options.go and scan/local/service.go).
+    # Inventory is not proof of a vulnerability scan. Only the known result
+    # shapes are permitted; packages and target names never enter the summary.
+    if "MisconfSummary" in result:
+        raise ValueError("Unexpected filesystem misconfiguration summary")
+    for key in ("CryptoAssets", "CustomResources"):
+        if key in result and (not isinstance(result[key], list) or result[key]):
+            raise ValueError("Unexpected filesystem scanner payload")
+    result_class = result["Class"]
+    if result_class == "secret":
+        if "Packages" in result or "Type" in result:
+            raise ValueError("Unexpected packages or type in secret result")
+        return
+    types = _FS_PACKAGE_TYPES.get(result_class)
+    target_type = result.get("Type")
+    if types is None or not isinstance(target_type, str) or target_type not in types:
+        raise ValueError("Unexpected secret-only filesystem result class or type")
+    packages = result.get("Packages", [] if result_class == "os-pkgs" else None)
+    if (not isinstance(packages, list) or (result_class == "lang-pkgs" and not packages)
+            or any(not isinstance(pkg, dict) or not isinstance(pkg.get("Name"), str) or not pkg["Name"]
+                   or ("Version" in pkg and not isinstance(pkg["Version"], str)) for pkg in packages)):
+        raise ValueError("Malformed filesystem package inventory")
+
+
 def validate_scan_report(report, name, inputs, report_sha):
     component, artifact_type, scope, scanners = SCANS[name]
     image = inputs["images"][component]
@@ -220,7 +258,8 @@ def validate_scan_report(report, name, inputs, report_sha):
             raise ValueError("Missing or malformed Trivy results")
     classes = set()
     for result in results:
-        if not isinstance(result, dict) or not result.get("Target") or not isinstance(result.get("Class"), str):
+        if (not isinstance(result, dict) or not isinstance(result.get("Target"), str)
+                or not result["Target"] or not isinstance(result.get("Class"), str)):
             raise ValueError("Malformed Trivy result")
         classes.add(result["Class"])
         for key in ("Secrets", "Vulnerabilities", "Misconfigurations", "Licenses", "CryptoFindings", "ExperimentalModifiedFindings"):
@@ -230,8 +269,9 @@ def validate_scan_report(report, name, inputs, report_sha):
         raise ValueError("Missing OS package scan result")
     if artifact_type == "cyclonedx" and "lang-pkgs" not in classes:
         raise ValueError("Missing Maven package scan result")
-    if artifact_type == "filesystem" and classes - {"secret"}:
-        raise ValueError("Unexpected secret-only filesystem result class")
+    if artifact_type == "filesystem":
+        for result in results:
+            validate_fs_inventory(result)
     if not re.fullmatch(r"[0-9a-f]{64}", report_sha):
         raise ValueError("Missing scan report digest")
     summary = {
