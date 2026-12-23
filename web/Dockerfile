@@ -6,6 +6,8 @@ COPY tsconfig.json vite.config.ts index.html ./
 COPY src src
 RUN npm run build
 RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm pkg delete devDependencies \
+    && npm sbom --sbom-format=spdx > /web-production.spdx.json \
     && mkdir -p /third-party \
     && (cd node_modules && find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' \) \
          -exec cp --parents '{}' /third-party/ ';')
@@ -16,6 +18,7 @@ RUN release="$(cut -d. -f1,2 /etc/alpine-release)" \
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /build/dist /usr/share/nginx/html
 COPY --from=build /third-party /usr/share/licenses/manulattice/npm
+COPY --from=build /web-production.spdx.json /usr/share/licenses/manulattice/web-production.spdx.json
 COPY --from=project_legal /LICENSE /THIRD_PARTY.md /usr/share/licenses/manulattice/
 LABEL org.opencontainers.image.source="https://github.com/WangJinyangX/ManuLattice" \
       org.opencontainers.image.licenses="MIT"

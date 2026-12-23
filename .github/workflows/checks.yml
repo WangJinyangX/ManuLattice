@@ -39,6 +39,7 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
+      - run: node --test scripts/verify-web-sbom.test.mjs
       - run: node scripts/verify-source.mjs --agent-stub
 
   agent-contract:
