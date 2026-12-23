@@ -162,7 +162,7 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
   for (const file of untracked) patch.update(file).update(readFileSync(join(root, file)))
   writeFileSync(join(directory, 'run.json'), JSON.stringify({ corpus, head: git(['rev-parse', 'HEAD']).toString().trim(),
     sourceDiffSha256: patch.digest('hex'), project, startedAt: new Date().toISOString(),
-    fixtureSha256: createHash('sha256').update(readFileSync(join(root, 'ops', 'agent-eval-fixture.sql'))).digest('hex'),
+    fixtureSha256: createHash('sha256').update(readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'))).digest('hex'),
     expectedProfiles: ['facts-only', ...liveModels.map(model => model.name)],
     images: Object.fromEntries(['api','web','agent'].map(name => [name, docker(['image','inspect','--format','{{.Id}}',
       env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }, null, 2))
@@ -315,6 +315,6 @@ function summarize(directory, reviewsFile) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  assert.ok(process.argv[2], 'Usage: node ops/agent-eval.mjs <run-directory> [review-labels.json]')
+  assert.ok(process.argv[2], 'Usage: node agent/evaluation/agent-eval.mjs <run-directory> [review-labels.json]')
   summarize(resolve(process.argv[2]), process.argv[3])
 }

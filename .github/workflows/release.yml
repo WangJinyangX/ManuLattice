@@ -68,8 +68,8 @@ jobs:
           EOF
           MANULATTICE_MODEL_ENDPOINT=http://model-fixture:8001/v1/chat/completions \
           MANULATTICE_MODEL_NAME=synthetic-model \
-            docker compose -f compose.yaml -f compose.source.yaml -f compose.agent.yaml \
-              -f compose.agent.source.yaml -f .local/release/compose.labels.yaml build api web agent
+            docker compose -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml \
+              -f deploy/compose/compose.agent.source.yaml -f .local/release/compose.labels.yaml build api web agent
           for ref in "$MANULATTICE_API_IMAGE" "$MANULATTICE_WEB_IMAGE" "$MANULATTICE_AGENT_IMAGE"; do
             docker image inspect "$ref" --format '{{json .RootFS.Layers}} {{.Id}} {{.Os}}/{{.Architecture}}' \
               >> .local/release/candidate-identities.txt
@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           npm --prefix web ci
           (cd web && npx playwright install --with-deps chromium)
-          node ops/verify-source.mjs --images --agent-stub
+          node scripts/verify-source.mjs --images --agent-stub
           (cd web && npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org)
       - name: Inventory the installed Web production dependencies
         run: |
@@ -92,10 +92,10 @@ jobs:
           # npm 11's lockfile-only production report omits Vue. Inspect the installed
           # tree without asking npm to resolve the deliberately absent dev tools.
           npm pkg delete devDependencies
-          npm sbom --sbom-format=spdx > ../release/web-npm.spdx.json
+          npm sbom --sbom-format=spdx > ../release/web-production.spdx.json
           node <<'NODE'
           const assert = require('node:assert/strict')
-          const { packages } = require('../release/web-npm.spdx.json')
+          const { packages } = require('../release/web-production.spdx.json')
           const { packages: locked } = require('./package-lock.json')
           for (const [path, dep] of Object.entries(locked)) {
             if (!path || dep.dev || dep.optional) continue
@@ -118,7 +118,7 @@ jobs:
           docker cp "$archive:/opt/app/manulattice.jar" .local/release/manulattice.jar
           docker rm "$archive"
           (cd backend && sh ./mvnw -B -ntp dependency:list -DincludeScope=runtime -DoutputFile=target/release-dependencies.txt)
-          python3 ops/maven-sbom.py .local/release/manulattice.jar backend/target/release-dependencies.txt .local/release/api-maven.cdx.json
+          python3 scripts/maven-sbom.py .local/release/manulattice.jar backend/target/release-dependencies.txt .local/release/api-maven.cdx.json
           unzip -qq .local/release/manulattice.jar -d .local/release/api-archive
           scan fs --offline-scan --no-progress --scanners secret --exit-code 1 --format json -o /reports/api-archive-scan.json /reports/api-archive
           scan image --no-progress --image-src docker --skip-files '**/*.jar' --pkg-types os --scanners vuln,secret \
@@ -157,7 +157,7 @@ jobs:
             printf '\nSee the included software bills of materials and notices.\n'
           } > .local/release/notes.md
           cp LICENSE THIRD_PARTY.md .local/release/
-          (cd .local/release && sha256sum -- *.spdx.json *.cdx.json LICENSE THIRD_PARTY.md candidate-identities.txt > SHA256SUMS)
+          (cd .local/release && test -s web-production.spdx.json && sha256sum -- *.spdx.json *.cdx.json LICENSE THIRD_PARTY.md candidate-identities.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
           gh release create "$RELEASE_VERSION" --draft --target "$GITHUB_SHA" --title "ManuLattice $RELEASE_VERSION" \
             --notes-file .local/release/notes.md .local/release/*.spdx.json .local/release/*.cdx.json .local/release/LICENSE \
             .local/release/THIRD_PARTY.md .local/release/candidate-identities.txt .local/release/SHA256SUMS

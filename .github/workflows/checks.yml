@@ -39,7 +39,7 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      - run: node ops/verify-source.mjs --agent-stub
+      - run: node scripts/verify-source.mjs --agent-stub
 
   agent-contract:
     runs-on: ubuntu-24.04
