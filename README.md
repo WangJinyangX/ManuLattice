@@ -6,7 +6,7 @@
 - **订单履约**区分待生产、执行中、待终检、隔离、可发货和已短交数量。已确认的成品盘亏释放对应补产额度，订单成品禁止维修领用。
 - **AI 调查助手**按授权解释交期风险和质量异常，列出已核实事实、引用和需要人工确认的事项。系统保留业务审批边界。
 
-[运行截图](#运行截图) · [运行 v0.4.1](#运行-v041) · [合成订单样板](#合成订单样板) · [系统架构](#架构与使用范围) · [升级与回退](#升级与回退) · [源码启动](#源码启动) · [模型配置](#只读调查助手) · [发布验收](#发布验收) · [业务评测](#agent-业务评测)
+[运行截图](#运行截图) · [运行发布版](#运行发布版) · [合成订单样板](#合成订单样板) · [系统架构](#架构与使用范围) · [升级与回退](#升级与回退) · [源码启动](#源码启动) · [模型配置](#只读调查助手) · [发布验收](#发布验收) · [业务评测](#agent-业务评测)
 
 ## 运行截图
 
@@ -43,29 +43,29 @@
 
 </details>
 
-## 运行 v0.4.1
+## 运行发布版
 
 ### 前置条件
 
 本版适用于本地开发和合成数据演示。只体验业务流程时，按下文启动预构建镜像即可，无需模型密钥。要调查交期或质量异常，再[启用只读调查助手](#只读调查助手)。
 
-准备 Git、Docker Engine 和 Compose v2（`docker compose`），并确保可访问 GHCR 和 Docker Hub。已在 Windows x64 Docker Desktop 和 Ubuntu x64 CI 验收 Linux amd64 容器。ARM64 原生运行和 Windows 容器尚未验收。
+准备 Git、Docker Engine 和 Compose v2（`docker compose`），并确保可访问 GHCR 和 Docker Hub。v0.4.1 已在 Windows x64 Docker Desktop 和 Ubuntu x64 CI 验收 Linux amd64 容器；v0.4.2 的实际平台与验收结果以对应发行记录为准。ARM64 原生运行和 Windows 容器尚未验收。
 
 ### 配置
 
-发行标签固定源码和部署文件。下面的命令适用于 v0.4.1 标签检出；当前主分支的覆盖文件已归入 `deploy/compose/`。三个应用镜像公开可拉取。需要按摘要部署时，使用发布页的摘要和下文的新仓库地址，将 `:v0.4.1` 替换为对应的 `@sha256:…`。旧版发布记录保留迁移前的仓库名。[v0.4.1 Release](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1)
+本检出的应用版本为 v0.4.2；截至本次版本准备提交，它仍为未发布候选。发行标签固定源码和部署文件，以下命令仅在 [Releases](https://github.com/WangJinyangX/ManuLattice/releases) 公开 v0.4.2 的三张应用镜像及对应校验附件后使用。未公开时可继续使用 [v0.4.1 的版本说明](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md)，旧标签中的账号命名属于历史记录；需要使用 v0.4.1 镜像时，请核对该版本发布摘要及当前 GHCR 仓库名，并沿用旧标签自己的根目录编排路径。不要将候选标签视为已发布制品。v0.4.2 的编排覆盖文件位于 `deploy/compose/`；按摘要部署时，将下文的 `:v0.4.2` 替换为实际发行记录中对应的 `@sha256:…`。
 
 ```sh
-git clone --branch v0.4.1 https://github.com/WangJinyangX/ManuLattice.git
+git clone --branch v0.4.2 https://github.com/WangJinyangX/ManuLattice.git
 cd ManuLattice
 ```
 
 复制 `.env.example` 为 `.env`。默认 `MANULATTICE_SECRET_DIR=../manulattice-secrets`，可按需改为 Docker 可读的宿主目录。`MANULATTICE_PORT` 默认 `8085`，被占用时可改用空闲端口。加入以下镜像引用。
 
 ```dotenv
-MANULATTICE_API_IMAGE=ghcr.io/wangjinyangx/manulattice-api:v0.4.1
-MANULATTICE_WEB_IMAGE=ghcr.io/wangjinyangx/manulattice-web:v0.4.1
-MANULATTICE_AGENT_IMAGE=ghcr.io/wangjinyangx/manulattice-agent:v0.4.1
+MANULATTICE_API_IMAGE=ghcr.io/wangjinyangx/manulattice-api:v0.4.2
+MANULATTICE_WEB_IMAGE=ghcr.io/wangjinyangx/manulattice-web:v0.4.2
+MANULATTICE_AGENT_IMAGE=ghcr.io/wangjinyangx/manulattice-agent:v0.4.2
 ```
 
 在仓库外创建一个仅安装者可访问的 `manulattice-secrets` 目录。将 PostgreSQL 运维、迁移、应用的三个独立口令分别保存为 `db-ops`、`db-migrate`、`db-app`，将初始管理员口令保存为 `bootstrap-password`。每个文件使用 UTF-8，无 BOM 和末尾换行。管理员口令至少 12 个字符且 UTF-8 编码后最多 72 字节。Linux 宿主可将父目录设为 `0700`，让容器 UID 对按服务挂载的只读文件有读取权限。Windows 下使用受限用户目录，确认 Docker Desktop 能读取挂载文件。
@@ -75,8 +75,8 @@ MANULATTICE_AGENT_IMAGE=ghcr.io/wangjinyangx/manulattice-agent:v0.4.1
 命令中的 `-p manulattice-demo` 为这次安装指定独立的 Compose 项目和数据库卷。已有实例请先阅读[升级与回退](#升级与回退)，确认目标卷后再启动。
 
 ```sh
-docker compose -p manulattice-demo -f compose.yaml -f compose.images.yaml pull
-docker compose -p manulattice-demo -f compose.yaml -f compose.images.yaml up -d --no-build --wait
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml pull
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait
 ```
 
 ### 访问
@@ -86,7 +86,7 @@ docker compose -p manulattice-demo -f compose.yaml -f compose.images.yaml up -d 
 ### 首次使用
 
 ```sh
-docker compose -p manulattice-demo -f compose.yaml -f compose.images.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin
 ```
 
 使用 `east-admin` 和引导文件中的口令登录。引导只创建工厂和身份管理员，不预置业务单据。进入「成员管理」创建岗位账号，再按[合成订单样板](#合成订单样板)体验采购与交付。使用相同工厂代码、名称、时区和管理员用户名重复引导会保留原有口令及权限。安装另一个工厂时，指定新厂代码、名称、时区和未占用的管理员用户名。
@@ -113,29 +113,31 @@ networks:
 
 ### 升级与回退
 
-**从 v0.4.0 升级**。v0.4.1 将 API 内嵌的 Tomcat 更新至 11.0.30，沿用 PostgreSQL 18.7 Alpine 和 Flyway V6，无新增迁移。停写并备份后，保留原 Compose 项目名、卷映射、凭据和旧镜像引用，切换到上面的镜像版本，按原启动参数拉取并启动。核对登录、原工厂和业务记录后恢复写入。需要回退时先停写，换回 v0.4.0 镜像，继续使用同一 V6 卷。
+**从 v0.4.1 升级到 v0.4.2**。两版均使用 PostgreSQL 18.7 Alpine 与 Flyway V6；本次源码没有新增或改写迁移。先停写并备份，在独立空卷验证恢复。保留原 Compose 项目名、卷映射、凭据、挂载及旧镜像引用，使用新检出的 `deploy/compose/` 覆盖文件和同一组新应用镜像。正式镜像仅在发布后拉取。核对登录、原工厂和业务记录后恢复写入；回退前保全新增数据，按原 v0.4.1 配置及已验证的备份/卷恢复。尚未完成实际升级验收时不要在日常实例直接切换。
 
-**从 v0.3.1 升级**。v0.4.1 需要 Flyway V6。**v0.3.1 与 v0.4.1 的 Alpine 配置默认使用同名卷 `<项目名>_database_alpine`。** 更换镜像并沿用原项目名和默认配置，会直接迁移原卷。升级前先停写并备份，在独立空卷验证恢复，保留旧版镜像引用、配置和凭据。
+**从 v0.4.0 升级**。历史 v0.4.1 将 API 内嵌的 Tomcat 更新至 11.0.30，仍使用 Flyway V6；可先依据 [v0.4.1 的升级说明](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md#升级与回退) 完成已验证的旧版迁移，再按上面的步骤准备 v0.4.2。
 
-- **推荐用新卷升级**。按[数据库恢复与切换步骤](docs/postgresql-alpine-upgrade.md#恢复与切换)将备份恢复到新卷，让 v0.4.1 在新卷执行迁移。原卷保持 V5，可用于回退。
-- **原卷就地升级**。确认备份可恢复后，用原项目名和原卷启动 v0.4.1。该卷迁移后已是 V6，回退时须把升级前备份恢复到另一空卷。
+**从 v0.3.1 升级**。v0.4.2 需要 Flyway V6。**v0.3.1 与 v0.4.x 的 Alpine 配置默认使用同名卷 `<项目名>_database_alpine`。** 更换镜像并沿用原项目名和默认配置，会直接迁移原卷。升级前先停写并备份，在独立空卷验证恢复，保留旧版镜像引用、配置和凭据。
+
+- **推荐用新卷升级**。按[数据库恢复与切换步骤](docs/postgresql-alpine-upgrade.md#恢复与切换)将备份恢复到新卷，让目标 v0.4.2 在新卷执行迁移。原卷保持 V5，可用于回退。
+- **原卷就地升级**。确认备份可恢复后，用原项目名和原卷启动目标 v0.4.2。该卷迁移后已是 V6，回退时须把升级前备份恢复到另一空卷。
 
 迁移会补回未关闭工单上历史盘亏和维修领用占用的成品额度，并使已结束执行批的待审异常申请失效。恢复写入前核对工单额度、库存流水、成员和异常单。回退时先停写，保全并核对升级后的新增数据，再用 v0.3.1 镜像连接经确认的 V5 库。不要让旧应用连接已迁移的 V6 库。
 
 报表 API 的 `incoming` 改为按基础单位分组的数组，每项含 `unit`、`numerator`、`denominator`。订单行的 `pending` 表示仍需发货量，`shortfall` 表示短交结清的未履约量。Web 和 API 需一起升级。
 
-已有 Trixie 实例按[数据库迁移与回退步骤](docs/postgresql-alpine-upgrade.md)将备份恢复到新卷，再启动 v0.4.1。新配置使用 PostgreSQL 18.7 Alpine 和独立的 `<项目名>_database_alpine` 卷。切换前核对原账号、Flyway 版本和关键业务数据，并保留原 Trixie 卷与启动配置用于回退。
+已有 Trixie 实例按[数据库迁移与回退步骤](docs/postgresql-alpine-upgrade.md)将备份恢复到新卷，再启动目标 v0.4.2。新配置使用 PostgreSQL 18.7 Alpine 和独立的 `<项目名>_database_alpine` 卷。切换前核对原账号、Flyway 版本和关键业务数据，并保留原 Trixie 卷与启动配置用于回退。
 
 从 v0.1.0 升级时，可先参考 [v0.3.0 的升级说明](https://github.com/WangJinyangX/ManuLattice/blob/8f7c6689d4e0d65362bee39e44071ec2be55b5ee/README.md#升级与回退)完成 Flyway V5 迁移。已启用调查助手的较早版本，请将内部令牌和模型密钥放在本地 `.env` 的 `MANULATTICE_AGENT_TOKEN` 和 `LLM_API_KEY`。
 
-[v0.4.1 发布页](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1)提供镜像摘要、软件物料清单（SBOM）、许可证和校验文件。**核对本版 Web 生产依赖时，请使用 `web-production.spdx.json`**，其中包含项目自身和 26 个生产依赖。补充清单的 SHA-256 见发布说明，原 `SHA256SUMS` 未收录它。原始附件 `web-npm.spdx.json` 遗漏了 Vue 等依赖，仅供追溯构建记录。
+正式 v0.4.2 的三镜像摘要及配套材料应以 [Releases](https://github.com/WangJinyangX/ManuLattice/releases) 的实际记录为准。核对 `SHA256SUMS` 时应覆盖 `web-production.spdx.json`、其他SBOM、对应源码及许可证等实际附件，并且按发布清单核对三镜像身份。不要用旧版本附件证明新候选。历史 [v0.4.1 发布页](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1) 的补充 Web 生产清单 SHA-256 见发布说明，原 `SHA256SUMS` 未收录它；原始 `web-npm.spdx.json` 遗漏 Vue 等依赖，只供追溯。
 
 ## 源码启动
 
-沿用上面的前置条件，Compose 还需支持 `build.additional_contexts`。以下命令从固定版本构建 API 和 Web 镜像。开发时可把 `v0.4.1` 换成 `main`。主分支须将本节及可选 Agent 命令中的四个覆盖文件路径统一改为 `deploy/compose/<原文件名>`，根 `compose.yaml` 不变；运行目录仍是检出根目录。
+沿用上面的前置条件，Compose 还需支持 `build.additional_contexts`。下面从主分支构建 API 和 Web 镜像；需要复现已公开版本时，在发行页确认标签存在后，将 `main` 换成该固定标签（本版布局对应 v0.4.2）。旧标签按其自己的 README 操作。以下覆盖文件均在 `deploy/compose/`，运行目录仍为检出根目录。
 
 ```sh
-git clone --branch v0.4.1 https://github.com/WangJinyangX/ManuLattice.git ManuLattice-source
+git clone --branch main https://github.com/WangJinyangX/ManuLattice.git ManuLattice-source
 cd ManuLattice-source
 ```
 
@@ -150,9 +152,9 @@ MANULATTICE_AGENT_IMAGE=manulattice-agent:manulattice-source-dev
 ```
 
 ```sh
-docker compose -p manulattice-source-dev -f compose.yaml -f compose.source.yaml build api web
-docker compose -p manulattice-source-dev -f compose.yaml -f compose.source.yaml up -d --no-build --wait
-docker compose -p manulattice-source-dev -f compose.yaml -f compose.source.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build api web
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml up -d --no-build --wait
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin
 ```
 
 打开 [http://127.0.0.1:8086](http://127.0.0.1:8086)，使用 `east-admin` 和引导口令登录。排查和停止命令沿用[常见问题](#常见问题)的步骤，使用本节的项目名和配置文件。
@@ -170,13 +172,13 @@ docker compose -p manulattice-source-dev -f compose.yaml -f compose.source.yaml 
 | `MANULATTICE_MODEL_TARIFF` | 可选。按每百万 Token 保存输入、缓存输入、输出的计价依据，用于审计费用估算 |
 
 ```sh
-docker compose -p manulattice-demo -f compose.yaml -f compose.images.yaml -f compose.agent.yaml up -d --wait
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml -f deploy/compose/compose.agent.yaml up -d --wait
 ```
 
 源码实例在自己的 `.env` 中补充模型配置，保留[源码启动](#源码启动)中的端口、凭据目录和本地镜像标签。
 
 ```sh
-docker compose -p manulattice-source-dev -f compose.yaml -f compose.source.yaml -f compose.agent.yaml -f compose.agent.source.yaml up -d --build --wait
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml up -d --build --wait
 ```
 
 ### 调查如何取证
@@ -258,7 +260,7 @@ flowchart LR
 
 ## 开发检查
 
-本节为当前主分支；固定 v0.4.1 标签的旧版验证脚本仍位于 `ops/`，具体命令以该标签的 README 为准。
+本节为当前主分支和 v0.4.2 的目录布局；固定 v0.4.1 标签的旧版验证脚本仍位于 `ops/`，具体命令以该标签的 README 为准。
 
 后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.19.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
 
@@ -270,6 +272,7 @@ npm ci
 npm run build
 npx playwright install chromium
 cd ..
+python3 -m unittest discover -s scripts -p test_release_version.py
 node scripts/verify-source.mjs
 ```
 
@@ -278,6 +281,10 @@ Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测�
 `node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。
 
 ### 发布验收
+
+#### v0.4.2（版本准备）
+
+截至此提交，版本号与编排入口已对齐，尚未取得正式镜像分发及本版本完整业务/真实模型、恢复、升级验收。预发布候选不是正式版本，最终验收记录和身份以相应发行页为准。
 
 #### v0.4.1
 

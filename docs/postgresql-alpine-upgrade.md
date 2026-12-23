@@ -1,6 +1,6 @@
 # ManuLattice 数据库备份、迁移与回退
 
-以下步骤适用于将 v0.3.0 的 Trixie 数据库迁至 Alpine，也适用于从 v0.3.1 Alpine 升级到 v0.4.x 时保留原 V5 卷。新安装可直接按 [README](../README.md#运行-v041) 启动。
+以下步骤适用于将 v0.3.0 的 Trixie 数据库迁至 Alpine，也适用于从 v0.3.1 Alpine 升级到 v0.4.x 时保留原 V5 卷。新安装可直接按 [README](../README.md#运行发布版) 启动。
 
 | 来源 | 默认卷 | 切换时注意 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 
 ## 导出
 
-在旧版本的检出目录中操作，沿用原项目名、环境文件和 Compose 参数。停写期间关闭 Web、API、调查服务及其他写入方，只启动旧数据库服务。以下示例使用基础镜像配置，按原部署附加已有的覆盖文件。
+在旧版本的检出目录中操作，沿用原项目名、环境文件和 Compose 参数。停写期间关闭 Web、API、调查服务及其他写入方，只启动旧数据库服务。以下示例使用旧标签的基础镜像配置，按原部署附加已有的覆盖文件；若来源检出采用 v0.4.2 或当前主线布局，请把示例中的 `compose.images.yaml` 替换为实际的 `deploy/compose/compose.images.yaml`。
 
 ```sh
 docker compose -p manulattice -f compose.yaml -f compose.images.yaml stop
