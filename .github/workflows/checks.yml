@@ -15,11 +15,68 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        id: java
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/pom.xml
+      # The v0.4.2 root version was the only POM change from the previous
+      # successful main cache. This exact fallback is an optimization, not
+      # evidence of source provenance. Maven verify is still required; a changed
+      # restore result must stop before any unverified cache can be used.
+      - name: Locate previous-version Maven cache
+        id: previous-maven-cache
+        if: >-
+          github.repository == 'WangJinyangX/ManuLattice' &&
+          github.ref == 'refs/heads/main' &&
+          runner.os == 'Linux' && runner.arch == 'X64' &&
+          steps.java.outputs.cache-hit != 'true' &&
+          hashFiles('backend/pom.xml') == 'eb664ec50c0065cac558f52f989d23227257741cae2a446fe5ec04cf9c32e4af'
+        run: printf 'path=%s/.m2/repository\n' "$HOME" >> "$GITHUB_OUTPUT"
+      - name: Look up exact previous-version Maven cache
+        id: previous-cache-lookup
+        if: steps.previous-maven-cache.outputs.path != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: ${{ steps.previous-maven-cache.outputs.path }}
+          key: setup-java-Linux-x64-maven-fc22aedc3e23c631ebb41cb83034efe1636d59567a1b038fbc5d1bd04a357e6e
+          fail-on-cache-miss: false
+          lookup-only: true
+      - name: Approve exact cache lookup only
+        id: previous-cache-approval
+        if: steps.previous-cache-lookup.outcome == 'success' && steps.previous-cache-lookup.outputs.cache-hit == 'true'
+        env:
+          EXPECTED_KEY: setup-java-Linux-x64-maven-fc22aedc3e23c631ebb41cb83034efe1636d59567a1b038fbc5d1bd04a357e6e
+          CACHE_HIT: ${{ steps.previous-cache-lookup.outputs.cache-hit }}
+          PRIMARY_KEY: ${{ steps.previous-cache-lookup.outputs.cache-primary-key }}
+          MATCHED_KEY: ${{ steps.previous-cache-lookup.outputs.cache-matched-key }}
+        run: |
+          if [ "$CACHE_HIT" = true ] && [ "$PRIMARY_KEY" = "$EXPECTED_KEY" ] && [ "$MATCHED_KEY" = "$EXPECTED_KEY" ]; then
+            printf 'restore=true\n' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore approved previous-version Maven cache
+        id: previous-cache-restore
+        if: steps.previous-cache-approval.outputs.restore == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.previous-maven-cache.outputs.path }}
+          key: setup-java-Linux-x64-maven-fc22aedc3e23c631ebb41cb83034efe1636d59567a1b038fbc5d1bd04a357e6e
+          fail-on-cache-miss: false
+      - name: Require the actual restore to match the approved cache
+        if: always() && steps.previous-cache-approval.outputs.restore == 'true'
+        env:
+          EXPECTED_KEY: setup-java-Linux-x64-maven-fc22aedc3e23c631ebb41cb83034efe1636d59567a1b038fbc5d1bd04a357e6e
+          RESTORE_OUTCOME: ${{ steps.previous-cache-restore.outcome }}
+          CACHE_HIT: ${{ steps.previous-cache-restore.outputs.cache-hit }}
+          PRIMARY_KEY: ${{ steps.previous-cache-restore.outputs.cache-primary-key }}
+          MATCHED_KEY: ${{ steps.previous-cache-restore.outputs.cache-matched-key }}
+        run: |
+          if [ "$RESTORE_OUTCOME" != success ] || [ "$CACHE_HIT" != true ] || [ "$PRIMARY_KEY" != "$EXPECTED_KEY" ] || [ "$MATCHED_KEY" != "$EXPECTED_KEY" ]; then
+            echo 'Cache changed or was not restored exactly after lookup. Maven cannot use this unverified cache.' >&2
+            exit 1
+          fi
       - run: sh ./mvnw -B -ntp verify
         working-directory: backend
 
