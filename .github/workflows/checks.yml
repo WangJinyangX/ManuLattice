@@ -40,6 +40,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: python3 -m unittest discover -s scripts -p test_candidate_metadata.py
+      - run: python3 -m unittest discover -s scripts -p test_release_version.py
       - run: node --test scripts/verify-web-sbom.test.mjs
       - run: node scripts/verify-source.mjs --agent-stub
 

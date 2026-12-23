@@ -11,6 +11,7 @@ runs:
           echo 'Expected vMAJOR.MINOR.PATCH' >&2
           exit 1
         fi
+        python3 scripts/check_release_version.py "$RELEASE_VERSION"
         existing_tag=$(git ls-remote --tags origin "refs/tags/$RELEASE_VERSION")
         if [[ -n "$existing_tag" ]]; then
           echo "Source tag $RELEASE_VERSION already exists" >&2
