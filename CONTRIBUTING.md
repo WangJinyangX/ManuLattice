@@ -18,4 +18,6 @@ node scripts/verify-source.mjs --agent-stub
 
 公开贡献只包含源码、合成夹具和可分发说明。真实凭据、业务数据、内部运行日志和恢复集留在本机，Agent 密钥保存在 Git 忽略的 `.env`。
 
-维护者在发布提交上手动运行 [OCI 发布工作流](.github/workflows/release.yml)，指定版本号。工作流构建、验证并扫描 API、Web 和 Agent 镜像，推送镜像并创建 Release 草稿。从 GHCR 拉取并验收后，再给同一源码提交推送 Git 标签并公开 Release。发布页记录镜像摘要、SBOM 和许可证。
+迁移期间先从精确 `main` 提交手动运行 [候选元数据检查](.github/workflows/candidate-inspection.yml)。该工作流只有只读仓库权限，执行现有构建、合成业务回归和扫描，仅上传筛选后的包身份、来源、扫描/SBOM 摘要与校验 metadata，不上传原始扫描报告或原始 SBOM；不上传应用镜像，不创建正式版本，不能作为可推广制品。完整对应源码材料、真实候选验收与独立推广门禁完善前，不运行旧发布入口。
+
+历史维护流程是在发布提交上手动运行 [OCI 发布工作流](.github/workflows/release.yml)，指定版本号。工作流构建、验证并扫描 API、Web 和 Agent 镜像，推送镜像并创建 Release 草稿。从 GHCR 拉取并验收后，再给同一源码提交推送 Git 标签并公开 Release。发布页记录镜像摘要、SBOM 和许可证。

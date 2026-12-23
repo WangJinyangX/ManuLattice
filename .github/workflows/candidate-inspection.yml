@@ -1,0 +1,64 @@
+name: Inspect ManuLattice OCI candidate metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Intended release version (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      source_commit:
+        description: Exact reviewed main commit (40 lowercase hexadecimal characters)
+        required: true
+        type: string
+
+concurrency:
+  group: oci-inspection-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'WangJinyangX/ManuLattice' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      EXPECTED_SOURCE: ${{ inputs.source_commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.19.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Require the exact reviewed default branch
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_SOURCE" = "$GITHUB_SHA"
+          test "$EXPECTED_SOURCE" = "$(git rev-parse HEAD)"
+          expected_ref=$(printf '%s\trefs/heads/main' "$EXPECTED_SOURCE")
+          test "$(git ls-remote --heads origin main)" = "$expected_ref"
+      - uses: ./.github/actions/prepare-candidate
+      - name: Collect allowlisted candidate metadata
+        run: python3 scripts/collect_candidate_metadata.py collect
+      - name: Upload metadata only (not eligible for promotion)
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: candidate-inspection-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            .local/candidate-inspection/inventory.json
+            .local/candidate-inspection/scan-summary.json
+            .local/candidate-inspection/sbom-summary.json
+            .local/candidate-inspection/manifest.json
+          if-no-files-found: error
+          retention-days: 7
