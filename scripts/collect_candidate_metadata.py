@@ -111,21 +111,44 @@ def image_version(ref, executable, flag, pattern):
     return public_token(match.group(1), VERSION)
 
 
-def read_apk_inventory(raw):
+def apk_token(item, field, component, pattern):
+    value = item.get(field)
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        reason = "missing" if not value else "pattern"
+        raise ValueError(f"APK inventory rejected (scope={component}, field={field}, reason={reason})")
+    return value
+
+
+def read_apk_inventory(raw, component):
+    if component not in COMPONENTS:
+        raise ValueError("Unexpected APK inventory scope")
     result = []
-    fields = {"P": "name", "V": "version", "o": "origin", "L": "license", "c": "recipeCommit", "A": "architecture"}
+    fields = {"P": "name", "V": "version", "o": "origin", "L": "license", "c": "recipeCommit",
+              "A": "architecture", "T": "description"}
     for block in raw.decode("utf-8").split("\n\n"):
         item = {}
         for line in block.splitlines():
             code, separator, value = line.partition(":")
             if separator and code in fields:
-                item[fields[code]] = value
+                field = fields[code]
+                if field in item:
+                    raise ValueError(f"APK inventory rejected (scope={component}, field={field}, reason=duplicate)")
+                item[field] = value
         if not item:
             continue
-        clean = {"name": public_token(item.get("name"), NAME), "version": public_token(item.get("version"), VERSION)}
+        # The official Python Alpine image retains this apk virtual meta package.
+        # Do not relax the shared public identifier grammar or accept other dot names.
+        if item.get("name") == ".python-rundeps":
+            if (component != "agent" or item.get("description") != "virtual meta package"
+                    or item.get("architecture") != "noarch"):
+                raise ValueError(f"APK inventory rejected (scope={component}, field=name, reason=virtual-identity)")
+            name = ".python-rundeps"
+        else:
+            name = apk_token(item, "name", component, NAME)
+        clean = {"name": name, "version": apk_token(item, "version", component, VERSION)}
         for field in ("origin", "architecture"):
             if item.get(field):
-                clean[field] = public_token(item[field], NAME)
+                clean[field] = apk_token(item, field, component, NAME)
         if item.get("recipeCommit"):
             commit = item["recipeCommit"]
             if re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -380,7 +403,7 @@ def collect(root):
         raw = image_command(image["ref"], "cat", "/lib/apk/db/installed")
         image["alpineRelease"] = public_token(image_command(image["ref"], "cat", "/etc/alpine-release").decode().strip(), VERSION)
         image["apkDatabaseSha256"] = hashlib.sha256(raw).hexdigest()
-        image["apkPackages"] = read_apk_inventory(raw)
+        image["apkPackages"] = read_apk_inventory(raw, component)
     images["api"]["application"] = jar_inventory(reports / "manulattice.jar")
     images["api"]["javaVersion"] = image_version(images["api"]["ref"], "java", "-version", r'^openjdk version "([^"]+)"')
     images["web"]["nginxVersion"] = image_version(images["web"]["ref"], "nginx", "-v", r"^nginx version: nginx/(\S+)")

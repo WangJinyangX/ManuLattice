@@ -40,7 +40,7 @@ class CandidateMetadataTest(unittest.TestCase):
     def test_apk_inventory_keeps_public_package_fields_only(self):
         raw = (b"P:fixture\nV:1.2-r0\no:upstream\nL:synthetic-free-form-license\nc:" + b"a" * 40 +
                b"\nA:x86_64\nF:etc\nR:private-file-name\n\nP:second\nV:3-r0\n")
-        self.assertEqual(read_apk_inventory(raw), [
+        self.assertEqual(read_apk_inventory(raw, "api"), [
             {"name": "fixture", "version": "1.2-r0", "origin": "upstream", "declaredLicenseSha256":
              hashlib.sha256(b"synthetic-free-form-license").hexdigest(),
              "recipeCommit": "a" * 40, "architecture": "x86_64"},
@@ -50,7 +50,43 @@ class CandidateMetadataTest(unittest.TestCase):
     def test_incomplete_or_duplicate_inventory_is_rejected(self):
         for raw in (b"", b"P:fixture\n", b"P:a\nV:1\n\nP:a\nV:2\n"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
-                read_apk_inventory(raw)
+                read_apk_inventory(raw, "api")
+
+    def test_official_python_virtual_package_keeps_public_fields_only(self):
+        fixture = (b"P:.python-rundeps\nV:20261223.075811\nA:noarch\n"
+                   b"T:virtual meta package\nR:synthetic-private-filename\n")
+        self.assertEqual(read_apk_inventory(fixture, "agent"), [
+            {"name": ".python-rundeps", "version": "20261223.075811", "architecture": "noarch",
+             "declaredLicenseSha256": None},
+        ])
+        for scope in ("api", "web"):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, "reason=virtual-identity"):
+                read_apk_inventory(fixture, scope)
+
+    def test_apk_virtual_identity_and_invalid_tokens_fail_closed_without_raw_values(self):
+        fixture = b"P:.python-rundeps\nV:20261223.075811\nA:noarch\nT:virtual meta package\n"
+        for raw, field, reason in (
+            (fixture.replace(b".python-rundeps", b".unreviewed-virtual"), "name", "pattern"),
+            (fixture.replace(b"virtual meta package", b"synthetic-private-description"), "name", "virtual-identity"),
+            (fixture.replace(b"A:noarch\n", b""), "name", "virtual-identity"),
+            (fixture.replace(b"noarch", b"x86_64"), "name", "virtual-identity"),
+            (fixture.replace(b"20261223.075811", b"invalid/private/version"), "version", "pattern"),
+            (fixture.replace(b"P:.python-rundeps\n", b""), "name", "missing"),
+            (fixture + b"o:invalid/private/origin\n", "origin", "pattern"),
+            (b"P:normal\nV:1\nA:invalid/private/architecture\n", "architecture", "pattern"),
+        ):
+            with self.subTest(field=field, reason=reason), self.assertRaises(ValueError) as error:
+                read_apk_inventory(raw, "agent")
+            self.assertEqual(str(error.exception), f"APK inventory rejected (scope=agent, field={field}, reason={reason})")
+
+    def test_apk_duplicate_recognized_fields_rejected_without_values(self):
+        fixture = (b"P:.python-rundeps\nV:20261223.075811\nA:noarch\nT:virtual meta package\n"
+                   b"o:fixture\nL:fixture-license\nc:" + b"a" * 40 + b"\n")
+        for code, field in (("P", "name"), ("V", "version"), ("T", "description"), ("A", "architecture"),
+                            ("o", "origin"), ("L", "license"), ("c", "recipeCommit")):
+            with self.subTest(field=field), self.assertRaises(ValueError) as error:
+                read_apk_inventory(fixture + f"{code}:synthetic-duplicate\n".encode(), "agent")
+            self.assertEqual(str(error.exception), f"APK inventory rejected (scope=agent, field={field}, reason=duplicate)")
 
     def test_whitelist_rejects_archives_raw_scans_and_missing_metadata(self):
         validate_metadata_names(METADATA_NAMES)
