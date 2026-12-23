@@ -9,7 +9,7 @@ RUN sed -i 's#https://dl-cdn.alpinelinux.org/#https://dl-3.alpinelinux.org/#g' /
 WORKDIR /opt/agent
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/requirements
 COPY --from=build /opt/requirements /opt/requirements
-COPY app.py .
+COPY app.py contracts.py provider.py ./
 COPY --from=project_legal /LICENSE /THIRD_PARTY.md /usr/share/licenses/manulattice/
 LABEL org.opencontainers.image.source="https://github.com/WangJinyangX/ManuLattice" \
       org.opencontainers.image.licenses="MIT"
