@@ -1,12 +1,16 @@
+import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from collect_candidate_metadata import (
-    METADATA_NAMES, SBOMS, SCANS, read_apk_inventory, sbom_summary, validate_metadata_names,
-    validate_scan_report, verified_scan_summaries, verified_sbom_summaries,
+    METADATA_NAMES, SBOMS, SCANS, bounded_layer_digest, historical_apk_inventory, read_apk_inventory, sbom_summary, validate_metadata_names,
+    validate_scan_report, verified_scan_summaries, verified_sbom_summaries, write_bounded_inventory,
 )
 
 IMAGE_ID = "sha256:" + "1" * 64
@@ -243,6 +247,129 @@ class CandidateMetadataTest(unittest.TestCase):
         self.assertNotIn("synthetic-sensitive-field", json.dumps(sbom_summary(maven, "api-maven.cdx.json", DIGEST)))
         with self.assertRaises(ValueError):
             sbom_summary({"spdxVersion": "SPDX-2.3", "packages": []}, "web.spdx.json", DIGEST)
+
+
+def tar_bytes(entries):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, payload in entries:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(payload)
+            archive.addfile(entry, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+def fixture_oci_archive(path, corrupt=False, unsupported=False, ambiguous=False, reordered=False, extra_entries=()):
+    contents = {}
+    def blob(payload, media_type):
+        sha = hashlib.sha256(payload).hexdigest()
+        contents["blobs/sha256/" + sha] = payload
+        return {"digest": "sha256:" + sha, "size": len(payload), "mediaType": media_type}
+
+    def json_blob(payload, media_type):
+        return blob(json.dumps(payload).encode(), media_type)
+
+    databases = [b"P:fixture\nV:1-r0\nR:synthetic-private-filename\n",
+                 b"P:fixture\nV:2-r0\n"]
+    plain = [tar_bytes([("lib/apk/db/installed", db), ("other/synthetic-private-path", b"private")]
+                       + (list(extra_entries) if ordinal == len(databases) - 1 else []))
+             for ordinal, db in enumerate(databases)]
+    layers = [blob(gzip.compress(layer), "application/vnd.oci.image.layer.v1.tar+gzip") for layer in plain]
+    diff_ids = ["sha256:" + hashlib.sha256(layer).hexdigest() for layer in plain]
+    config = json_blob({"os": "linux", "architecture": "amd64", "rootfs": {
+        "type": "layers", "diff_ids": diff_ids}, "config": {"Env": ["synthetic-private-config"]}},
+        "application/vnd.oci.image.config.v1+json")
+    if reordered:
+        layers.reverse()
+    if unsupported:
+        layers[0]["mediaType"] = "unknown"
+    if corrupt:
+        contents["blobs/sha256/" + layers[0]["digest"].removeprefix("sha256:")] = b"x" * layers[0]["size"]
+    manifest = json_blob({"schemaVersion": 2, "config": config, "layers": layers},
+                         "application/vnd.oci.image.manifest.v1+json")
+    manifest["platform"] = {"os": "linux", "architecture": "amd64"}
+    index = json_blob({"schemaVersion": 2, "manifests": [manifest, manifest] if ambiguous else [manifest]},
+                      "application/vnd.oci.image.index.v1+json")
+    contents["index.json"] = json.dumps({"schemaVersion": 2, "manifests": [index]}).encode()
+    path.write_bytes(tar_bytes(list(contents.items())))
+    return {"id": index["digest"], "os": "linux", "architecture": "amd64", "layers": diff_ids,
+            "apkDatabaseSha256": hashlib.sha256(databases[-1]).hexdigest()}
+
+
+class HistoricalCandidateMetadataTest(unittest.TestCase):
+    def test_unsupported_database_whiteouts_and_parent_replacements_are_rejected(self):
+        with tempfile.TemporaryDirectory() as dir:
+            archive = Path(dir) / "candidate.tar"
+            paths = (
+                "lib/apk/db/.wh.installed", "lib/apk/.wh.db",
+                "lib/.wh.apk", ".wh.lib", "lib/apk/db/.wh..wh..opq",
+                "usr/lib/apk/.wh..wh..opq", ".wh..wh..opq", "lib/apk/db",
+            )
+            for path in paths:
+                with self.subTest(path=path):
+                    image = fixture_oci_archive(archive, extra_entries=[(path, b"")])
+                    with self.assertRaisesRegex(ValueError, "unsupported deletion or replacement"):
+                        historical_apk_inventory(archive, image, "api")
+            image = fixture_oci_archive(archive, extra_entries=[("other/.wh.unrelated", b"")])
+            self.assertEqual(len(historical_apk_inventory(archive, image, "api")["orderedLayers"]), 2)
+
+    def test_inventory_output_limit_is_exclusive_and_uses_serialized_bytes(self):
+        value = {"package": "fixture"}
+        payload = (json.dumps(value, indent=2) + "\n").encode("utf-8")
+        with tempfile.TemporaryDirectory() as dir:
+            output = Path(dir) / "inventory.json"
+            with patch("collect_candidate_metadata.MAX_INVENTORY_BYTES", len(payload) - 1):
+                with self.assertRaisesRegex(ValueError, "inventory exceeds"):
+                    write_bounded_inventory(output, value)
+            self.assertFalse(output.exists())
+            with patch("collect_candidate_metadata.MAX_INVENTORY_BYTES", len(payload)):
+                write_bounded_inventory(output, value)
+                self.assertEqual(output.read_bytes(), payload)
+                with self.assertRaises(FileExistsError):
+                    write_bounded_inventory(output, value)
+
+    def test_decompressed_layer_digest_is_size_bounded(self):
+        data = b"fixture"
+        with patch("collect_candidate_metadata.MAX_LAYER_BYTES", len(data)):
+            self.assertEqual(bounded_layer_digest(io.BytesIO(data)), hashlib.sha256(data).hexdigest())
+        with patch("collect_candidate_metadata.MAX_LAYER_BYTES", len(data) - 1):
+            with self.assertRaisesRegex(ValueError, "decompressed size"):
+                bounded_layer_digest(io.BytesIO(data))
+
+
+    def test_archived_inventory_binds_identity_and_preserves_historical_packages_only(self):
+        with tempfile.TemporaryDirectory() as dir:
+            archive = Path(dir) / "candidate.tar"
+            image = fixture_oci_archive(archive)
+            inventory = historical_apk_inventory(archive, image, "api")
+            self.assertFalse(inventory["sourceClosureVerified"])
+            self.assertFalse(inventory["distributionApproved"])
+            self.assertEqual(inventory["ociManifestChain"][0], image["id"])
+            layers = inventory["orderedLayers"]
+            self.assertEqual([item["diffId"] for item in layers], image["layers"])
+            self.assertEqual([item["apkDatabase"]["packages"][0]["version"] for item in layers],
+                             ["1-r0", "2-r0"])
+            self.assertEqual(layers[-1]["apkDatabase"]["sha256"], image["apkDatabaseSha256"])
+            self.assertNotIn("synthetic-private", json.dumps(inventory))
+
+    def test_archive_rejects_changed_blob_order_type_and_ambiguous_platform(self):
+        with tempfile.TemporaryDirectory() as dir:
+            archive = Path(dir) / "candidate.tar"
+            for case in ("corrupt", "unsupported", "ambiguous", "reordered"):
+                with self.subTest(case=case):
+                    image = fixture_oci_archive(archive, **{case: True})
+                    with self.assertRaises(ValueError):
+                        historical_apk_inventory(archive, image, "api")
+
+    def test_archive_rejects_mismatched_image_identity_platform_and_live_database(self):
+        with tempfile.TemporaryDirectory() as dir:
+            archive = Path(dir) / "candidate.tar"
+            image = fixture_oci_archive(archive)
+            for field, wrong in (("id", IMAGE_ID), ("architecture", "arm64"),
+                                 ("apkDatabaseSha256", DIGEST), ("layers", LAYERS)):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    historical_apk_inventory(archive, {**image, field: wrong}, "api")
+
 
 
 if __name__ == "__main__":
