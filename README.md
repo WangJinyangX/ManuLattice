@@ -49,11 +49,11 @@
 
 本版适用于本地开发和合成数据演示。只体验业务流程时，按下文启动预构建镜像即可，无需模型密钥。要调查交期或质量异常，再[启用只读调查助手](#只读调查助手)。
 
-准备 Git、Docker Engine 和 Compose v2（`docker compose`），并确保可访问 GHCR 和 Docker Hub。v0.4.1 已在 Windows x64 Docker Desktop 和 Ubuntu x64 CI 验收 Linux amd64 容器；v0.4.2 的实际平台与验收结果以对应发行记录为准。ARM64 原生运行和 Windows 容器尚未验收。
+准备 Git、Docker Engine 和 Compose v2（`docker compose`），并确保可访问 GHCR 和 Docker Hub。v0.4.2 已在 Windows x64 Docker Desktop 和 Ubuntu x64 CI 验收 Linux amd64 容器；ARM64 原生运行和 Windows 容器尚未验收。
 
 ### 配置
 
-本检出的应用版本为 v0.4.2；截至本次版本准备提交，它仍为未发布候选。发行标签固定源码和部署文件，以下命令仅在 [Releases](https://github.com/WangJinyangX/ManuLattice/releases) 公开 v0.4.2 的三张应用镜像及对应校验附件后使用。未公开时可继续使用 [v0.4.1 的版本说明](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md)，旧标签中的账号命名属于历史记录；需要使用 v0.4.1 镜像时，请核对该版本发布摘要及当前 GHCR 仓库名，并沿用旧标签自己的根目录编排路径。不要将候选标签视为已发布制品。v0.4.2 的编排覆盖文件位于 `deploy/compose/`；按摘要部署时，将下文的 `:v0.4.2` 替换为实际发行记录中对应的 `@sha256:…`。
+[v0.4.2 正式发行](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 已公开 API、Web、Agent 三张应用镜像以及对应源码和第三方许可材料。发行标签固定应用源码与部署文件；本版编排覆盖文件位于 `deploy/compose/`。按摘要部署时，将下文的 `:v0.4.2` 替换为发行记录中的 `@sha256:…`。若使用历史 [v0.4.1](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md)，请按该版本自身的根目录编排、发布摘要和镜像地址操作。
 
 ```sh
 git clone --branch v0.4.2 https://github.com/WangJinyangX/ManuLattice.git
@@ -145,7 +145,7 @@ networks:
 
 从 v0.1.0 升级时，可先参考 [v0.3.0 的升级说明](https://github.com/WangJinyangX/ManuLattice/blob/8f7c6689d4e0d65362bee39e44071ec2be55b5ee/README.md#升级与回退)完成 Flyway V5 迁移。已启用调查助手的较早版本，请将内部令牌和模型密钥放在本地 `.env` 的 `MANULATTICE_AGENT_TOKEN` 和 `LLM_API_KEY`。
 
-正式 v0.4.2 的三镜像摘要及配套材料应以 [Releases](https://github.com/WangJinyangX/ManuLattice/releases) 的实际记录为准。核对 `SHA256SUMS` 时应覆盖 `web-production.spdx.json`、其他SBOM、对应源码及许可证等实际附件，并且按发布清单核对三镜像身份。不要用旧版本附件证明新候选。历史 [v0.4.1 发布页](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1) 的补充 Web 生产清单 SHA-256 见发布说明，原 `SHA256SUMS` 未收录它；原始 `web-npm.spdx.json` 遗漏 Vue 等依赖，只供追溯。
+[v0.4.2 发布页](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 公布三镜像不可变摘要及三个永久附件：`ManuLattice-v0.4.2-source.tar.gz`、`ManuLattice-v0.4.2-third-party-sources-notices.tar.gz`、`SHA256SUMS`。核对 `SHA256SUMS` 中两份归档的 SHA-256；第三方归档内 `COMPONENTS.json` 对应发行源码、镜像配置及有序层身份、组件来源与许可。Web 生产 SPDX 清单位于 Web 镜像内的 `/usr/share/licenses/manulattice/web-production.spdx.json`；本版原安全及 SBOM 检查实际通过，但未另作公开 SBOM 下载附件。不要用旧版附件证明本版。历史 [v0.4.1 发布页](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.1) 的补充 Web 生产清单 SHA-256 见发布说明，原 `SHA256SUMS` 未收录它；原始 `web-npm.spdx.json` 遗漏 Vue 等依赖，只供追溯。
 
 ## 源码启动
 
@@ -314,9 +314,15 @@ if ($LASTEXITCODE -ne 0) { throw "数据库镜像身份检查失败" }
 
 ### 发布验收
 
-#### v0.4.2（版本准备）
+#### v0.4.2
 
-截至此提交，版本号与编排入口已对齐，尚未取得正式镜像分发及本版本完整业务/真实模型、恢复、升级验收。预发布候选不是正式版本，最终验收记录和身份以相应发行页为准。
+[v0.4.2](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 固定[应用源码](https://github.com/WangJinyangX/ManuLattice/tree/62f22679489edef7c428bca9796433170d938bc0)，完成工程目录、模块职责与交付入口调整。[源码 CI](https://github.com/WangJinyangX/ManuLattice/actions/runs/51516575828) 与原候选检查通过；三张应用镜像由[受控推广](https://github.com/WangJinyangX/ManuLattice/actions/runs/51528918128) 发布同一已验候选，不重建发布制品。本版 PostgreSQL 18.7 由固定本地配方构建，以非 root 用户运行，原数据格式与 V6 迁移兼容；未发布第四张数据库镜像。
+
+- 三应用原完整安全与 SBOM 检查成功；候选三条完整合成浏览器业务流程通过，涵盖身份权限、采购库存、生产交付与追溯。真实模型分别完成交期、质量两条代表性调查（`gpt-5.4-mini-2026-03-17`，合计 1,139 输入 / 322 输出 Token）；历史两模型 102 次比较未重复运行。
+- 三永久源码/许可附件全量匿名下载校验，三个正式镜像由独立匿名配置 `docker pull` 并核对公开摘要与有序层（本机可能使用已有层缓存）。从匿名下载的源码归档独立解包，在无 Git 元数据目录按 README 构建本地数据库（宿主构建缓存可能命中）、扫描、启动、首次及重复引导，6/6 浏览器 smoke 检查通过；62 张表、6 条成功迁移、单一合成工厂与管理员均核对。新手安装未再次调用付费模型。
+- 本机非生产 v0.4.1 → v0.4.2：停写冷复制，隔离非 root 物理恢复及独立逻辑恢复；62 张表的行数和内容摘要、迁移/列/约束/索引/序列/ACL/角色等共 69 项聚合全部相同。切换到验证恢复的新卷，既有角色初始化及迁移均正常退出；API、Web 健康且 Agent 本地监听、匿名首页 HTTP 200，启停后数据指纹仍一致。未登录真实账号、执行业务操作或调用外部模型，验收结束恢复原停止状态。
+
+[发行记录](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 提供准确镜像摘要与来源/许可材料。上述为合成测试及本机非生产升级，未证明真实工厂线上运行、ARM64 原生或 Windows 容器适用性。
 
 #### v0.4.1
 
