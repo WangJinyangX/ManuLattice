@@ -27,6 +27,14 @@ SCANS = {
 }
 METADATA_NAMES = frozenset(("inventory.json", "scan-summary.json", "sbom-summary.json"))
 SCANNER_VERSION = "0.77.0"
+DB_SCANNER = "aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+DB_RECIPE_FILES = (
+    ".dockerignore", "Dockerfile", "fetch-inputs.sh", "inputs.lock.tsv", "expected-selected.go.sum", "licenses.sha256",
+    "licenses/busybox-LICENSE", "licenses/go1.27.5-LICENSE", "licenses/go1.27.5-PATENTS", "licenses/gosu-1.20-LICENSE",
+    "licenses/krb5-NOTICE", "licenses/moby-sys-user-v0.4.1-LICENSE", "licenses/x-sys-v0.51.0-LICENSE", "licenses/x-sys-v0.51.0-PATENTS",
+)
+DB_PACKAGES = {"busybox": "1.38.0-r13", "busybox-binsh": "1.38.0-r13", "ssl_client": "1.38.0-r13",
+               "krb5-libs": "1.22.5-r0", "stdlib": "v1.27.5", "github.com/moby/sys/user": "v0.4.1", "golang.org/x/sys": "v0.51.0"}
 INPUTS = (
     ".github/actions/prepare-candidate/action.yml",
     ".github/workflows/candidate-inspection.yml",
@@ -35,7 +43,8 @@ INPUTS = (
     "backend/Dockerfile", "backend/.dockerignore", "backend/pom.xml", "backend/.mvn/wrapper/maven-wrapper.properties",
     "web/Dockerfile", "web/.dockerignore", "web/package.json", "web/package-lock.json",
     "agent/Dockerfile", "agent/.dockerignore", "agent/requirements.txt", "LICENSE", "THIRD_PARTY.md",
-)
+    "scripts/prepare-db.mjs", "scripts/prepare-db.test.mjs",
+) + tuple("deploy/docker/postgres/" + name for name in DB_RECIPE_FILES)
 IMAGE_FIELDS = (
     '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
     '"layers":{{json .RootFS.Layers}},'
@@ -199,6 +208,7 @@ def scan_inputs(root):
     return {
         "source": source, "version": version, "runId": run_id,
         "runAttempt": attempt, "images": images,
+        "databaseRuntimeDependency": database_runtime_dependency(root, source),
         "apiJarSha256": sha256_file(reports / "manulattice.jar"),
         "apiArchiveTreeSha256": archive_tree_digest(reports / "api-archive"),
         "apiMavenSbomSha256": sha256_file(reports / "api-maven.cdx.json"),
@@ -262,8 +272,8 @@ def validate_fs_inventory(result):
         raise ValueError("Malformed filesystem package inventory")
 
 
-def validate_scan_report(report, name, inputs, report_sha):
-    component, artifact_type, scope, scanners = SCANS[name]
+def validate_scan_report(report, name, inputs, report_sha, *, spec=None):
+    component, artifact_type, scope, scanners = spec if spec is not None else SCANS[name]
     image = inputs["images"][component]
     expected_name = {"filesystem": "/reports/api-archive", "cyclonedx": "/reports/api-maven.cdx.json"}.get(artifact_type, image["ref"])
     if (not isinstance(report, dict) or report.get("SchemaVersion") != 2
@@ -316,6 +326,78 @@ def validate_scan_report(report, name, inputs, report_sha):
         summary["scannedArchiveTreeSha256"] = inputs["apiArchiveTreeSha256"]
         summary["embeddedJarSha256"] = inputs["apiJarSha256"]
     return summary
+
+
+def validate_database_dependency_receipt(receipt, report, identity, recipe_inputs, source, report_sha):
+    ref = identity["ref"]
+    if (not re.fullmatch(r"manulattice-db:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", ref)
+            or identity.get("platform") != "linux/amd64" or not DIGEST.fullmatch(identity.get("id", ""))
+            or not isinstance(identity.get("layers"), list) or not identity["layers"]
+            or not all(DIGEST.fullmatch(layer) for layer in identity["layers"])):
+        raise ValueError("Unexpected local database identity")
+    if set(recipe_inputs) != set(DB_RECIPE_FILES) or any(not re.fullmatch(r"[0-9a-f]{64}", sha) for sha in recipe_inputs.values()):
+        raise ValueError("Unexpected local database recipe fingerprint")
+    summary = validate_scan_report(report, "database-runtime", {"source": source, "images": {"database": identity}}, report_sha,
+                                   spec=("database", "container_image", "local-runtime-dependency", ("vuln", "secret")))
+    classes, packages = set(), {}
+    gosu_main_seen = False
+    for result in report["Results"]:
+        cls = result["Class"]
+        if cls not in ("os-pkgs", "lang-pkgs", "secret"):
+            raise ValueError("Unexpected local database scan class")
+        classes.add(cls)
+        if cls in ("os-pkgs", "lang-pkgs"):
+            inventory = result.get("Packages")
+            if not isinstance(inventory, list) or not inventory:
+                raise ValueError("Missing local database actual package inventory")
+            for pkg in inventory:
+                if not isinstance(pkg, dict) or not isinstance(pkg.get("Name"), str):
+                    raise ValueError("Malformed local database package inventory")
+                # Trivy 0.77 omits Version for the archive-built main module; the build
+                # recipe independently pins the exact source and reproducible binary.
+                if (cls == "lang-pkgs" and result.get("Type") == "gobinary" and pkg["Name"] == "github.com/tianon/gosu"
+                        and "Version" not in pkg):
+                    gosu_main_seen = True
+                    continue
+                if not isinstance(pkg.get("Version"), str):
+                    raise ValueError("Malformed local database package version")
+                if pkg["Name"] in DB_PACKAGES:
+                    if pkg["Version"] != DB_PACKAGES[pkg["Name"]]:
+                        raise ValueError("Local database maintained package identity mismatch")
+                    packages[pkg["Name"]] = pkg["Version"]
+    if not {"os-pkgs", "lang-pkgs"}.issubset(classes) or not gosu_main_seen or packages != DB_PACKAGES:
+        raise ValueError("Local database maintained package set missing")
+    expected = {"kind": "local-database-runtime-acceptance", "image": ref, "imageId": identity["id"],
+                "orderedDiffIds": identity["layers"], "platform": identity["platform"], "recipeInputs": recipe_inputs,
+                "scanner": DB_SCANNER, "scannerVersion": SCANNER_VERSION, "execution": "original-full-runtime-scan-exited-zero",
+                "reportSha256": report_sha, "resultCount": summary["resultCount"], "vulnerabilities": 0, "secrets": 0,
+                "promotionAllowed": False}
+    if receipt != expected:
+        raise ValueError("Exact local database build and scan receipt mismatch")
+    # Local runtime dependency is not one of the three publishable application images.
+    return {"distribution": "local-build-only", "reference": ref, "platform": identity["platform"],
+            "imageId": identity["id"], "orderedDiffIds": identity["layers"], "recipeInputs": recipe_inputs,
+            "resolvedPackages": DB_PACKAGES, "scan": summary, "promotionAllowed": False}
+
+
+def database_runtime_dependency(root, source):
+    ref = os.environ["MANULATTICE_DB_IMAGE"]
+    if not re.fullmatch(r"manulattice-db:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", ref):
+        raise ValueError("Unexpected local database reference")
+    fields = ('{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
+              '"layers":{{json .RootFS.Layers}},"distribution":{{json (index .Config.Labels "io.manulattice.database.distribution")}}}')
+    actual = json.loads(command("docker", "image", "inspect", "--format", fields, ref))
+    if (actual.get("id") != os.environ["MANULATTICE_DB_IMAGE_ID"] or actual.get("os") != "linux"
+            or actual.get("architecture") != "amd64" or actual.get("distribution") != "local-build-only"):
+        raise ValueError("Prepared local database actual identity mismatch")
+    identity = {"ref": ref, "id": actual["id"], "layers": actual["layers"], "platform": "linux/amd64"}
+    directory = root / ".local/db-acceptance" / ref.split(":", 1)[1]
+    receipt_path, report_path = directory / "receipt.json", directory / "scan.json"
+    recipe_inputs = {name: sha256_file(root / "deploy/docker/postgres" / name) for name in DB_RECIPE_FILES}
+    result = validate_database_dependency_receipt(read_json(receipt_path), read_json(report_path), identity,
+                                                  recipe_inputs, source, sha256_file(report_path))
+    result["executionReceiptSha256"] = sha256_file(receipt_path)
+    return result
 
 
 def verified_scan_summaries(root, inputs):
@@ -623,6 +705,7 @@ def collect(root):
         "kind": "candidate-inspection-metadata-only", "promotionAllowed": False,
         "source": source, "sourceTree": source_tree,
         "version": version, "runId": inputs["runId"], "runAttempt": inputs["runAttempt"], "images": images,
+        "runtimeDependencies": {"database": inputs["databaseRuntimeDependency"]},
         "buildInputs": {name: sha256_file(root / name) for name in INPUTS},
     }
     output.mkdir()

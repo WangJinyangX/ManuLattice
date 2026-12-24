@@ -4,3 +4,9 @@ mvnw text eol=lf
 *.cmd text eol=crlf
 *.sql text eol=lf
 web/licenses/vue-devtools-api-6.6.4.LICENSE text eol=lf
+deploy/docker/postgres/Dockerfile text eol=lf
+deploy/docker/postgres/.dockerignore text eol=lf
+deploy/docker/postgres/inputs.lock.tsv text eol=lf
+deploy/docker/postgres/expected-selected.go.sum text eol=lf
+deploy/docker/postgres/licenses/* -text
+deploy/docker/postgres/licenses.sha256 text eol=lf

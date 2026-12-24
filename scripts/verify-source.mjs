@@ -9,6 +9,7 @@ import { parseEnv } from 'node:util'
 import assert from 'node:assert/strict'
 import { evaluateInvestigations, evaluationModels } from '../agent/evaluation/agent-eval.mjs'
 import { verifyWebProductionSbomFile } from './verify-web-sbom.mjs'
+import { databaseReference, prepareDatabase, requireDatabase } from './prepare-db.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const flags = process.argv.slice(2)
@@ -23,6 +24,10 @@ const liveModels = evaluation && requestedAgent === '--agent-model' ? evaluation
 const agentMode = evaluation ? '--agent-stub' : requestedAgent
 
 const project = 'manulattice-source-' + randomUUID().slice(0, 8)
+const preparedDatabaseRef = process.env.MANULATTICE_DB_IMAGE
+const preparedDatabaseId = process.env.MANULATTICE_DB_IMAGE_ID
+assert.ok(!imagesMode || (preparedDatabaseRef && preparedDatabaseId), 'Set the exact previously accepted local DB identity for --images')
+assert.equal(Boolean(preparedDatabaseRef), Boolean(preparedDatabaseId), 'Provide both prepared DB reference and image identity')
 const port = await new Promise((resolve, reject) => {
   const server = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
     const { port } = server.address()
@@ -50,6 +55,7 @@ const env = {
   MANULATTICE_SECRET_DIR: secrets,
   MANULATTICE_PORT: String(port),
   MANULATTICE_COOKIE_SECURE: 'false',
+  MANULATTICE_DB_IMAGE: preparedDatabaseRef || databaseReference(),
   MANULATTICE_API_IMAGE: imagesMode ? process.env.MANULATTICE_API_IMAGE : `manulattice-api:${project}`,
   MANULATTICE_WEB_IMAGE: imagesMode ? process.env.MANULATTICE_WEB_IMAGE : `manulattice-web:${project}`,
 }
@@ -106,6 +112,10 @@ const url = 'http://127.0.0.1:' + port
 console.log(`Isolated project ${project}; environment ${url}`)
 let stackStarted = false
 try {
+  const database = preparedDatabaseRef
+    ? requireDatabase(preparedDatabaseRef, preparedDatabaseId)
+    : prepareDatabase(env.MANULATTICE_DB_IMAGE)
+  console.log(`Verified local DB ${database.image}: ${database.imageId}`)
   if (imagesMode) {
     for (const ref of [env.MANULATTICE_API_IMAGE, env.MANULATTICE_WEB_IMAGE, ...(agentMode ? [env.MANULATTICE_AGENT_IMAGE] : [])]) {
       const identity = docker(['image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}', ref], { capture: true }).trim()
@@ -135,6 +145,12 @@ try {
   assert.deepEqual(readFileSync(packagedLicense), readFileSync(upstreamLicense),
     'The exact upstream Vue Devtools API MIT text must accompany the production image')
   const db = compose(['ps', '-q', 'db'], { capture: true }).trim()
+  const dbInit = compose(['ps', '-a', '-q', 'db-init'], { capture: true }).trim()
+  assert.ok(db && dbInit, 'The exact DB and completed DB provisioner must be present')
+  for (const container of [db, dbInit]) {
+    assert.equal(docker(['inspect', '--format', '{{.Image}}', container], { capture: true }).trim(), database.imageId,
+      'DB services must use the exact original-scan-passed local image')
+  }
   assert.match(docker(['inspect', '-f', '{{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}', db],
     { capture: true }), new RegExp(project + '_database_alpine:/var/lib/postgresql'))
   assert.equal(compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice',

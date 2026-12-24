@@ -38,6 +38,8 @@ import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.DockerClientFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -47,9 +49,19 @@ class IdentityIntegrationTest {
     private static final String APPLICATION = "application-fixture-41fca";
     private static final String ADMIN_PASSWORD = "admin-fixture-41fca";
     private static final String MEMBER_PASSWORD = "member-fixture-41fca";
-    private static final PostgreSQLContainer database = new PostgreSQLContainer(
-            "postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58")
+    private static final String DATABASE_IMAGE = System.getenv("MANULATTICE_DB_IMAGE");
+    private static final String DATABASE_IMAGE_ID = System.getenv("MANULATTICE_DB_IMAGE_ID");
+    private static final PostgreSQLContainer database = new PostgreSQLContainer(databaseImage())
+            .withImagePullPolicy(name -> false)
             .withDatabaseName("manulattice").withUsername("manulattice_ops").withPassword(OPS);
+
+    private static DockerImageName databaseImage() {
+        if (DATABASE_IMAGE == null || !DATABASE_IMAGE.matches("manulattice-db:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+                || DATABASE_IMAGE_ID == null || !DATABASE_IMAGE_ID.matches("sha256:[0-9a-f]{64}")) {
+            throw new IllegalStateException("Prepare and scan the local DB with scripts/prepare-db.mjs before Maven verify");
+        }
+        return DockerImageName.parse(DATABASE_IMAGE).asCompatibleSubstituteFor("postgres");
+    }
     private static final JsonMapper json = JsonMapper.builder().build();
     private static ServletWebServerApplicationContext app;
     private static JdbcTemplate migrationDb;
@@ -64,7 +76,12 @@ class IdentityIntegrationTest {
     }
 
     static void start(Map<String,Object> extraConfiguration) throws Exception {
+        PreparedDatabase.requireReceipt(Path.of(".."), DATABASE_IMAGE, DATABASE_IMAGE_ID);
+        var local = DockerClientFactory.instance().client().inspectImageCmd(DATABASE_IMAGE).exec();
+        assertThat(local.getId()).isEqualTo(DATABASE_IMAGE_ID);
         database.start();
+        var running = DockerClientFactory.instance().client().inspectContainerCmd(database.getContainerId()).exec();
+        assertThat(running.getImageId()).isEqualTo(DATABASE_IMAGE_ID);
         var roles = Path.of("../ops/db-roles.sql").toAbsolutePath();
         assertThat(Files.isRegularFile(roles)).isTrue();
         database.copyFileToContainer(MountableFile.forHostPath(roles), "/tmp/db-roles.sql");

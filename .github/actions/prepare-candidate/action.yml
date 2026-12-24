@@ -46,6 +46,9 @@ runs:
             >> .local/release/candidate-identities.txt
         done
         cat .local/release/images.env >> "$GITHUB_ENV"
+    - name: Prepare exact scanned local database dependency
+      shell: bash
+      run: node scripts/prepare-db.mjs --github-env
     - name: Validate exact candidate images
       shell: bash
       run: |
