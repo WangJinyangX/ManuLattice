@@ -77,6 +77,11 @@ jobs:
             echo 'Cache changed or was not restored exactly after lookup. Maven cannot use this unverified cache.' >&2
             exit 1
           fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.19.0'
+      - name: Prepare exact scanned local database for integration tests
+        run: node scripts/prepare-db.mjs --github-env
       - run: sh ./mvnw -B -ntp verify
         working-directory: backend
 
@@ -98,7 +103,9 @@ jobs:
         working-directory: web
       - run: python3 -m unittest discover -s scripts -p test_candidate_metadata.py
       - run: python3 -m unittest discover -s scripts -p test_release_version.py
-      - run: node --test scripts/verify-web-sbom.test.mjs
+      - run: node --test scripts/verify-web-sbom.test.mjs scripts/prepare-db.test.mjs
+      - name: Prepare exact scanned local database for source verification
+        run: node scripts/prepare-db.mjs --github-env
       - run: node scripts/verify-source.mjs --agent-stub
 
   agent-contract:

@@ -1,7 +1,15 @@
 name: manulattice
+
+x-db-runtime: &db-runtime
+  image: "${MANULATTICE_DB_IMAGE:-manulattice-db:18.7-alpine325-maintenance-1}"
+  platform: linux/amd64
+  pull_policy: never
+
 services:
   db:
-    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    <<: *db-runtime
+    build:
+      context: ./deploy/docker/postgres
     environment:
       POSTGRES_DB: manulattice
       POSTGRES_USER: manulattice_ops
@@ -20,7 +28,7 @@ services:
       retries: 20
       start_period: 10s
   db-init:
-    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    <<: *db-runtime
     entrypoint: ["/bin/sh", "/provision/db-init.sh"]
     volumes:
       - ./ops/db-init.sh:/provision/db-init.sh:ro

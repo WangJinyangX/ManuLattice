@@ -11,6 +11,7 @@ from unittest.mock import patch
 from collect_candidate_metadata import (
     METADATA_NAMES, SBOMS, SCANS, bounded_layer_digest, historical_apk_inventory, read_apk_inventory, sbom_summary, validate_metadata_names,
     validate_scan_report, verified_scan_summaries, verified_sbom_summaries, write_bounded_inventory,
+    DB_PACKAGES, DB_RECIPE_FILES, DB_SCANNER, validate_database_dependency_receipt,
 )
 
 IMAGE_ID = "sha256:" + "1" * 64
@@ -38,6 +39,59 @@ def fixture_report(name):
         report["Results"] = [{"Target": "synthetic-maven-target", "Class": "lang-pkgs"}]
     # Trivy v0.77.0 omits empty Results for a secret-only clean filesystem scan.
     return report
+
+
+class LocalDatabaseDependencyTest(unittest.TestCase):
+    def fixture(self):
+        ref = "manulattice-db:fixture"
+        identity = {"ref": ref, "id": IMAGE_ID, "layers": LAYERS, "platform": "linux/amd64"}
+        recipe = {name: DIGEST for name in DB_RECIPE_FILES}
+        report = {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}, "ArtifactName": ref,
+                  "ArtifactType": "container_image", "Metadata": {"ImageID": IMAGE_ID, "DiffIDs": LAYERS,
+                  "ImageConfig": {"env": ["fixture-private"]}}, "Results": [
+            {"Target": "fixture-private-os", "Class": "os-pkgs", "Packages": [
+                {"Name": k, "Version": v, "FilePath": "fixture-private-path"} for k, v in DB_PACKAGES.items() if k in
+                {"busybox", "busybox-binsh", "ssl_client", "krb5-libs"}]},
+            {"Target": "fixture-private-lang", "Class": "lang-pkgs", "Type": "gobinary", "Packages": [
+                {"Name": k, "Version": v} for k, v in DB_PACKAGES.items() if k not in
+                {"busybox", "busybox-binsh", "ssl_client", "krb5-libs"}] + [{"Name": "github.com/tianon/gosu"}]},
+        ]}
+        receipt = {"kind": "local-database-runtime-acceptance", "image": ref, "imageId": IMAGE_ID,
+                   "orderedDiffIds": LAYERS, "platform": "linux/amd64", "recipeInputs": recipe,
+                   "scanner": DB_SCANNER, "scannerVersion": "0.77.0", "execution": "original-full-runtime-scan-exited-zero",
+                   "reportSha256": DIGEST, "resultCount": 2, "vulnerabilities": 0, "secrets": 0, "promotionAllowed": False}
+        return receipt, report, identity, recipe
+
+    def test_local_db_summary_separate_and_allowlisted(self):
+        receipt, report, identity, recipe = self.fixture()
+        summary = validate_database_dependency_receipt(receipt, report, identity, recipe, SOURCE, DIGEST)
+        self.assertEqual(summary["distribution"], "local-build-only")
+        self.assertFalse(summary["promotionAllowed"])
+        self.assertEqual(summary["resolvedPackages"], DB_PACKAGES)
+        self.assertNotIn("fixture-private", json.dumps(summary))
+        self.assertEqual(len(SCANS), 5)
+        self.assertEqual(set(INPUTS["images"]), {"api", "web", "agent"})
+
+    def test_db_receipt_and_report_fail_closed(self):
+        cases = (
+            lambda r, p, i, f: r.update(promotionAllowed=True),
+            lambda r, p, i, f: r.update(execution="not-run"),
+            lambda r, p, i, f: p.update(Results=[]),
+            lambda r, p, i, f: r.update(rawOutput="fixture-private"),
+            lambda r, p, i, f: p["Metadata"].update(ImageID="wrong"),
+            lambda r, p, i, f: p["Results"][0].update(Secrets=[{}]),
+            lambda r, p, i, f: p["Results"].pop(),
+            lambda r, p, i, f: p["Results"][1]["Packages"][0].update(Version="wrong"),
+            lambda r, p, i, f: p["Results"][1]["Packages"].pop(),
+            lambda r, p, i, f: p["Results"][1]["Packages"][0].pop("Version"),
+            lambda r, p, i, f: f.pop("Dockerfile"),
+            lambda r, p, i, f: i.update(ref="docker.io/postgres:fixture"),
+        )
+        for mutate in cases:
+            receipt, report, identity, recipe = self.fixture()
+            mutate(receipt, report, identity, recipe)
+            with self.assertRaises(ValueError):
+                validate_database_dependency_receipt(receipt, report, identity, recipe, SOURCE, DIGEST)
 
 
 class CandidateMetadataTest(unittest.TestCase):

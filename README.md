@@ -60,6 +60,8 @@ git clone --branch v0.4.2 https://github.com/WangJinyangX/ManuLattice.git
 cd ManuLattice
 ```
 
+也可使用对应正式 Release 的源码归档，并在解压后的项目根目录执行。数据库仍为 PostgreSQL 18.7 Alpine，使用 [固定本地构建配方](deploy/docker/postgres/Dockerfile) 和 [官方输入锁](deploy/docker/postgres/inputs.lock.tsv)，不依赖 `.git`。首次构建需要访问配方列出的官方站点；下载及校验失败时不会继续使用未经验证的数据库依赖。GHCR 只发布 API、Web 和可选 Agent 三个应用镜像，数据库由本机 Compose 单独构建，不从 GHCR 拉取第四个项目镜像。
+
 复制 `.env.example` 为 `.env`。默认 `MANULATTICE_SECRET_DIR=../manulattice-secrets`，可按需改为 Docker 可读的宿主目录。`MANULATTICE_PORT` 默认 `8085`，被占用时可改用空闲端口。加入以下镜像引用。
 
 ```dotenv
@@ -75,7 +77,18 @@ MANULATTICE_AGENT_IMAGE=ghcr.io/wangjinyangx/manulattice-agent:v0.4.2
 命令中的 `-p manulattice-demo` 为这次安装指定独立的 Compose 项目和数据库卷。已有实例请先阅读[升级与回退](#升级与回退)，确认目标卷后再启动。
 
 ```sh
-docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml pull
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml build db && \
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml pull api web && \
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait
+```
+
+普通使用者通过固定配方验证官方输入摘要、APK 签名和实际构建的 gosu 二进制，无需为启动再安装 Node.js 或单独运行扫描器。发布及项目验收还必须通过原完整数据库安全扫描（见开发与验证部分），本机也可按该步骤独立验证。若构建或拉取失败，不得使用可能残留的本地标签继续启动。上述及后续 Bash 启动命令用 `&&` 在失败时停止；Windows PowerShell 5.1 可按下列等同方式执行，每次构建或拉取后检查退出码：
+
+```powershell
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml build db
+if ($LASTEXITCODE -ne 0) { throw "数据库构建失败，不继续启动" }
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml pull api web
+if ($LASTEXITCODE -ne 0) { throw "应用镜像拉取失败，不继续启动" }
 docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait
 ```
 
@@ -115,6 +128,8 @@ networks:
 
 **从 v0.4.1 升级到 v0.4.2**。两版均使用 PostgreSQL 18.7 Alpine 与 Flyway V6；本次源码没有新增或改写迁移。先停写并备份，在独立空卷验证恢复。保留原 Compose 项目名、卷映射、凭据、挂载及旧镜像引用，使用新检出的 `deploy/compose/` 覆盖文件和同一组新应用镜像。正式镜像仅在发布后拉取。核对登录、原工厂和业务记录后恢复写入；回退前保全新增数据，按原 v0.4.1 配置及已验证的备份/卷恢复。尚未完成实际升级验收时不要在日常实例直接切换。
 
+使用新编排之前先构建本地数据库镜像，并按照隔离恢复结果验证新旧卷兼容性。不要将 `docker compose pull` 的默认行为用于本地数据库服务；仅拉取三个正式应用镜像。
+
 **从 v0.4.0 升级**。历史 v0.4.1 将 API 内嵌的 Tomcat 更新至 11.0.30，仍使用 Flyway V6；可先依据 [v0.4.1 的升级说明](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md#升级与回退) 完成已验证的旧版迁移，再按上面的步骤准备 v0.4.2。
 
 **从 v0.3.1 升级**。v0.4.2 需要 Flyway V6。**v0.3.1 与 v0.4.x 的 Alpine 配置默认使用同名卷 `<项目名>_database_alpine`。** 更换镜像并沿用原项目名和默认配置，会直接迁移原卷。升级前先停写并备份，在独立空卷验证恢复，保留旧版镜像引用、配置和凭据。
@@ -152,8 +167,8 @@ MANULATTICE_AGENT_IMAGE=manulattice-agent:manulattice-source-dev
 ```
 
 ```sh
-docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build api web
-docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml up -d --no-build --wait
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build db api web && \
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml up -d --no-build --wait && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin
 ```
 
@@ -172,13 +187,15 @@ docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compo
 | `MANULATTICE_MODEL_TARIFF` | 可选。按每百万 Token 保存输入、缓存输入、输出的计价依据，用于审计费用估算 |
 
 ```sh
-docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml -f deploy/compose/compose.agent.yaml up -d --wait
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml -f deploy/compose/compose.agent.yaml pull agent && \
+docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.images.yaml -f deploy/compose/compose.agent.yaml up -d --no-build --wait
 ```
 
 源码实例在自己的 `.env` 中补充模型配置，保留[源码启动](#源码启动)中的端口、凭据目录和本地镜像标签。
 
 ```sh
-docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml up -d --build --wait
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml build db api web agent && \
+docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml up -d --no-build --wait
 ```
 
 ### 调查如何取证
@@ -265,6 +282,10 @@ flowchart LR
 后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.19.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
 
 ```sh
+export MANULATTICE_DB_IMAGE="manulattice-db:maven-$(date +%s)"
+node scripts/prepare-db.mjs || exit 1
+MANULATTICE_DB_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$MANULATTICE_DB_IMAGE")" || exit 1
+export MANULATTICE_DB_IMAGE_ID
 cd backend
 ./mvnw -B -ntp verify
 cd ../web
@@ -273,12 +294,23 @@ npm run build
 npx playwright install chromium
 cd ..
 python3 -m unittest discover -s scripts -p test_release_version.py
+node --test scripts/prepare-db.test.mjs
 node scripts/verify-source.mjs
 ```
 
-Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，运行后停止该项目并保留验证卷。脚本的输出会记录项目名。
+Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，运行后停止该项目并保留验证卷。脚本的输出会记录项目名。 本地集成测试需先成功构建、扫描数据库，Testcontainers 不会隐式拉取或替换已验收的本地数据库镜像。
 
-`node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。
+Windows PowerShell 在项目根目录先执行下列同等准备，再进入 `backend` 目录运行 `.\mvnw.cmd -B -ntp verify`：
+
+```powershell
+$env:MANULATTICE_DB_IMAGE = "manulattice-db:maven-$([guid]::NewGuid().ToString('N'))"
+node scripts/prepare-db.mjs
+if ($LASTEXITCODE -ne 0) { throw "数据库验收失败" }
+$env:MANULATTICE_DB_IMAGE_ID = docker image inspect --format "{{.Id}}" $env:MANULATTICE_DB_IMAGE
+if ($LASTEXITCODE -ne 0) { throw "数据库镜像身份检查失败" }
+```
+
+`node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。 镜像验证模式还须先按上方步骤完成数据库构建及原扫描并设置 `MANULATTICE_DB_IMAGE`、`MANULATTICE_DB_IMAGE_ID`；验证过程中不会重建或替换该数据库。
 
 ### 发布验收
 

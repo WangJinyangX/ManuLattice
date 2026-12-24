@@ -29,12 +29,15 @@ docker compose -p manulattice -f compose.yaml -f compose.images.yaml stop db
 
 先在目标版本的检出中使用独立 Compose 项目名、空数据库卷和空闲 Web 端口验证恢复。配置数据库口令和目标应用镜像后，只启动数据库并创建应用角色。导入完成后再启动整套服务。此时 Flyway 会执行尚未应用的迁移，直至 V6。
 
+数据库构建成功才允许恢复后续步骤；若失败，不得用残留旧标签启动。PowerShell 中分行执行构建命令后立即检查 `$LASTEXITCODE`，非零时 `throw` 并停止。
+
 ```sh
-docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --wait db
+docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml build db && \
+docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait db
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml run --rm --no-deps db-init
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml cp /secure/backup/manulattice-upgrade.dump db:/tmp/manulattice-upgrade.dump
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml exec -T db pg_restore -U manulattice_ops -d manulattice --clean --if-exists --single-transaction --exit-on-error /tmp/manulattice-upgrade.dump
-docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --wait
+docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait
 ```
 
 `--clean` 用于替换初始化任务预建的空 `app` schema，以上恢复命令仅用于新建的目标数据库。核对 Flyway V6、原账号登录、关键业务记录、文本排序和搜索。用演练项目的相同参数执行 `stop`。若演练后恢复了业务写入，正式切换前必须再次停写并重新导出最新备份。
