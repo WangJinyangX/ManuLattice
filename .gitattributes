@@ -3,3 +3,4 @@
 mvnw text eol=lf
 *.cmd text eol=crlf
 *.sql text eol=lf
+web/licenses/vue-devtools-api-6.6.4.LICENSE text eol=lf

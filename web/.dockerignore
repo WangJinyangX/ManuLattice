@@ -7,3 +7,6 @@
 !src/
 !src/**
 !nginx.conf
+!licenses/
+licenses/**
+!licenses/vue-devtools-api-6.6.4.LICENSE

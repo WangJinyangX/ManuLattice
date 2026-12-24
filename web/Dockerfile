@@ -18,6 +18,7 @@ RUN release="$(cut -d. -f1,2 /etc/alpine-release)" \
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /build/dist /usr/share/nginx/html
 COPY --from=build /third-party /usr/share/licenses/manulattice/npm
+COPY licenses/vue-devtools-api-6.6.4.LICENSE /usr/share/licenses/manulattice/npm/@vue/devtools-api/LICENSE
 COPY --from=build /web-production.spdx.json /usr/share/licenses/manulattice/web-production.spdx.json
 COPY --from=project_legal /LICENSE /THIRD_PARTY.md /usr/share/licenses/manulattice/
 LABEL org.opencontainers.image.source="https://github.com/WangJinyangX/ManuLattice" \
