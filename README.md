@@ -70,7 +70,7 @@ MANULATTICE_WEB_IMAGE=ghcr.io/wangjinyangx/manulattice-web:v0.4.2
 MANULATTICE_AGENT_IMAGE=ghcr.io/wangjinyangx/manulattice-agent:v0.4.2
 ```
 
-在仓库外创建一个仅安装者可访问的 `manulattice-secrets` 目录。将 PostgreSQL 运维、迁移、应用的三个独立口令分别保存为 `db-ops`、`db-migrate`、`db-app`，将初始管理员口令保存为 `bootstrap-password`。每个文件使用 UTF-8，无 BOM 和末尾换行。管理员口令至少 12 个字符且 UTF-8 编码后最多 72 字节。Linux 宿主可将父目录设为 `0700`，让容器 UID 对按服务挂载的只读文件有读取权限。Windows 下使用受限用户目录，确认 Docker Desktop 能读取挂载文件。
+在仓库外创建一个仅安装者可访问的 `manulattice-secrets` 目录。将 PostgreSQL 运维、迁移、应用的三个独立口令分别保存为 `db-ops`、`db-migrate`、`db-app`，将初始管理员口令保存为 `bootstrap-password`。每个文件使用 UTF-8，无 BOM 和末尾换行。管理员口令至少 12 个字符且 UTF-8 编码后最多 72 字节。Linux 宿主可将父目录设为 `0700`。数据库与 `db-init` 以 UID/GID 70 运行，API、迁移和引导以 UID/GID 10001 运行；只给实际读取该口令的容器 UID 在对应文件上的读取权限（例如使用宿主文件 ACL），不要为解决权限问题将所有口令设为全局可读。具体为：`db-ops` 供 UID 70 读取，`db-migrate`、`db-app` 供 UID 70 和 10001 读取，`bootstrap-password` 供 UID 10001 读取。Windows 下使用受限用户目录，确认 Docker Desktop 可将相应只读文件交给非 root 容器。
 
 ### 启动
 
@@ -128,7 +128,7 @@ networks:
 
 **从 v0.4.1 升级到 v0.4.2**。两版均使用 PostgreSQL 18.7 Alpine 与 Flyway V6；本次源码没有新增或改写迁移。先停写并备份，在独立空卷验证恢复。保留原 Compose 项目名、卷映射、凭据、挂载及旧镜像引用，使用新检出的 `deploy/compose/` 覆盖文件和同一组新应用镜像。正式镜像仅在发布后拉取。核对登录、原工厂和业务记录后恢复写入；回退前保全新增数据，按原 v0.4.1 配置及已验证的备份/卷恢复。尚未完成实际升级验收时不要在日常实例直接切换。
 
-使用新编排之前先构建本地数据库镜像，并按照隔离恢复结果验证新旧卷兼容性。不要将 `docker compose pull` 的默认行为用于本地数据库服务；仅拉取三个正式应用镜像。
+使用新编排之前先构建本地数据库镜像，并按照隔离恢复结果验证新旧卷兼容性。数据库进程不再依赖 root 初始化权限；已有 Alpine 数据目录须由 UID 70 拥有并保持其 PostgreSQL 所需的受限权限。不同 UID 的旧数据卷（例如 Trixie）应按下文逻辑恢复到独立新卷，不在原卷上强行变更所有权。不要将 `docker compose pull` 的默认行为用于本地数据库服务；仅拉取三个正式应用镜像。
 
 **从 v0.4.0 升级**。历史 v0.4.1 将 API 内嵌的 Tomcat 更新至 11.0.30，仍使用 Flyway V6；可先依据 [v0.4.1 的升级说明](https://github.com/WangJinyangX/ManuLattice/blob/095cf102966f939d9f96a82b7153cdfb0d0b7558/README.md#升级与回退) 完成已验证的旧版迁移，再按上面的步骤准备 v0.4.2。
 
