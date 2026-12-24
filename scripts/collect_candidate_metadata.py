@@ -1,12 +1,16 @@
 """Collect explicitly selected public candidate facts, not raw scanner or SBOM documents."""
 
 import argparse
+from contextlib import contextmanager
+import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tarfile
+import tempfile
 import zipfile
 
 COMPONENTS = ("api", "web", "agent")
@@ -389,6 +393,194 @@ def jar_inventory(path):
     return {"sha256": sha256_file(path), "nestedLibraries": result}
 
 
+OCI_INDEX_TYPES = {"application/vnd.oci.image.index.v1+json",
+                   "application/vnd.docker.distribution.manifest.list.v2+json"}
+OCI_MANIFEST_TYPES = {"application/vnd.oci.image.manifest.v1+json",
+                      "application/vnd.docker.distribution.manifest.v2+json"}
+OCI_CONFIG_TYPES = {"application/vnd.oci.image.config.v1+json",
+                    "application/vnd.docker.container.image.v1+json"}
+OCI_LAYER_TYPES = {"application/vnd.oci.image.layer.v1.tar": False,
+                   "application/vnd.oci.image.layer.v1.tar+gzip": True,
+                   "application/vnd.docker.image.rootfs.diff.tar.gzip": True}
+MAX_APK_DATABASE_BYTES = 8 * 1024 * 1024
+MAX_JSON_BYTES = 8 * 1024 * 1024
+MAX_INVENTORY_BYTES = 4 * 1024 * 1024
+MAX_LAYER_BYTES = 1024 * 1024 * 1024
+MAX_LAYER_ENTRIES = 100_000
+
+
+APK_DATABASE_PATHS = frozenset(("lib/apk/db/installed", "usr/lib/apk/db/installed"))
+APK_DATABASE_PARENTS = frozenset(
+    parent.as_posix()
+    for name in APK_DATABASE_PATHS
+    for parent in PurePosixPath(name).parents
+)
+APK_DATABASE_WHITEOUTS = frozenset(
+    (PurePosixPath(name).parent / (".wh." + PurePosixPath(name).name)).as_posix()
+    for name in APK_DATABASE_PATHS | APK_DATABASE_PARENTS
+    if name != "."
+) | frozenset(
+    (PurePosixPath(parent) / ".wh..wh..opq").as_posix()
+    for parent in APK_DATABASE_PARENTS
+)
+
+
+def write_bounded_inventory(path, inventory):
+    payload = (json.dumps(inventory, indent=2) + "\n").encode("utf-8")
+    if len(payload) > MAX_INVENTORY_BYTES:
+        raise ValueError("Candidate public inventory exceeds expected size")
+    with path.open("xb") as stream:
+        stream.write(payload)
+
+
+def bounded_layer_digest(stream):
+    digest = hashlib.sha256()
+    size = 0
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        size += len(block)
+        if size > MAX_LAYER_BYTES:
+            raise ValueError("Candidate layer exceeds expected decompressed size")
+        digest.update(block)
+    return digest.hexdigest()
+
+
+
+def archive_member(archive, name, limit=None):
+    member = archive.getmember(name)
+    if not member.isfile() or (limit is not None and member.size > limit):
+        raise ValueError("Unexpected candidate archive member type or size")
+    return member
+
+
+def descriptor_member(archive, descriptor, limit):
+    digest = public_token(descriptor.get("digest"), DIGEST)
+    member = archive_member(archive, "blobs/sha256/" + digest.removeprefix("sha256:"), limit)
+    if type(descriptor.get("size")) is not int or member.size != descriptor["size"]:
+        raise ValueError("Candidate descriptor size mismatch")
+    with archive.extractfile(member) as stream:
+        if sha256_stream(stream) != digest.removeprefix("sha256:"):
+            raise ValueError("Candidate descriptor digest mismatch")
+    return digest, member
+
+
+def descriptor_json(archive, descriptor):
+    digest, member = descriptor_member(archive, descriptor, MAX_JSON_BYTES)
+    with archive.extractfile(member) as stream:
+        return digest, json.load(stream)
+
+
+def platform_descriptor(document):
+    descriptors = document.get("manifests")
+    if not isinstance(descriptors, list) or not 1 <= len(descriptors) <= 16:
+        raise ValueError("Expected bounded candidate manifest list")
+    matches = []
+    for descriptor in descriptors:
+        platform = descriptor.get("platform")
+        if platform is None or (platform.get("os"), platform.get("architecture")) == ("linux", "amd64"):
+            matches.append(descriptor)
+    if len(matches) != 1:
+        raise ValueError("Candidate platform descriptor is ambiguous")
+    return matches[0]
+
+
+def layer_apk_database(archive, descriptor, expected_diff_id, component):
+    media_type = descriptor.get("mediaType")
+    if media_type not in OCI_LAYER_TYPES:
+        raise ValueError("Unsupported candidate layer media type")
+    digest, member = descriptor_member(archive, descriptor, MAX_LAYER_BYTES)
+
+    @contextmanager
+    def layer_stream():
+        with archive.extractfile(member) as raw:
+            if OCI_LAYER_TYPES[media_type]:
+                with gzip.GzipFile(fileobj=raw) as stream:
+                    yield stream
+            else:
+                yield raw
+
+    with layer_stream() as stream:
+        if "sha256:" + bounded_layer_digest(stream) != expected_diff_id:
+            raise ValueError("Candidate decompressed layer digest mismatch")
+    database = None
+    with layer_stream() as stream, tarfile.open(fileobj=stream, mode="r|") as layer:
+        for count, entry in enumerate(layer, start=1):
+            if count > MAX_LAYER_ENTRIES:
+                raise ValueError("Candidate layer has excessive archive entries")
+            name = PurePosixPath(entry.name).as_posix()
+            if (name in APK_DATABASE_WHITEOUTS
+                    or (name in APK_DATABASE_PARENTS and not entry.isdir())):
+                raise ValueError("Candidate layer changes an APK database path with unsupported deletion or replacement")
+            if name not in APK_DATABASE_PATHS:
+                continue
+            if database is not None or not entry.isfile() or not 0 < entry.size <= MAX_APK_DATABASE_BYTES:
+                raise ValueError("Candidate layer APK database is ambiguous or invalid")
+            with layer.extractfile(entry) as raw_stream:
+                raw = raw_stream.read(MAX_APK_DATABASE_BYTES + 1)
+            if len(raw) != entry.size:
+                raise ValueError("Candidate layer APK database is incomplete")
+            database = {"sha256": hashlib.sha256(raw).hexdigest(),
+                        "packages": read_apk_inventory(raw, component)}
+
+    return {"blobDigest": digest, "diffId": expected_diff_id, "apkDatabase": database}
+
+
+def historical_apk_inventory(path, image, component):
+    """Inventory explicit databases in verified OCI layers, not a claim about source closure."""
+    with tarfile.open(path, mode="r:") as archive:
+        names = set()
+        for member in archive:
+            if member.name in names or len(names) >= 2048:
+                raise ValueError("Candidate archive has ambiguous or excessive members")
+            names.add(member.name)
+        with archive.extractfile(archive_member(archive, "index.json", MAX_JSON_BYTES)) as stream:
+            index = json.load(stream)
+        if index.get("schemaVersion") != 2:
+            raise ValueError("Unexpected candidate index schema")
+        descriptor = platform_descriptor(index)
+        chain = []
+        for _ in range(3):
+            media_type = descriptor.get("mediaType")
+            if media_type not in OCI_INDEX_TYPES | OCI_MANIFEST_TYPES:
+                raise ValueError("Unsupported candidate manifest type")
+            digest, document = descriptor_json(archive, descriptor)
+            chain.append(digest)
+            if document.get("schemaVersion") != 2:
+                raise ValueError("Unexpected candidate manifest schema")
+            if media_type in OCI_MANIFEST_TYPES:
+                break
+            descriptor = platform_descriptor(document)
+        else:
+            raise ValueError("Candidate manifest nesting limit exceeded")
+        if document.get("config", {}).get("mediaType") not in OCI_CONFIG_TYPES:
+            raise ValueError("Unsupported candidate config type")
+        config_digest, config = descriptor_json(archive, document["config"])
+        if (image["id"] not in chain + [config_digest]
+                or config.get("os") != image["os"] or config.get("architecture") != image["architecture"]
+                or config.get("rootfs", {}).get("type") != "layers"
+                or config.get("rootfs", {}).get("diff_ids") != image["layers"]):
+            raise ValueError("Archived image identity or ordered layers mismatch")
+        layers = document.get("layers")
+        if not isinstance(layers, list) or not 0 < len(layers) == len(image["layers"]) <= 128:
+            raise ValueError("Archived layer count mismatch")
+        inventories = [layer_apk_database(archive, layer, diff_id, component)
+                       for layer, diff_id in zip(layers, image["layers"])]
+        databases = [item["apkDatabase"] for item in inventories if item["apkDatabase"] is not None]
+        if not databases or databases[-1]["sha256"] != image["apkDatabaseSha256"]:
+            raise ValueError("Final explicit layer APK database does not match installed database")
+        return {"scope": "explicit-apk-databases-in-ordered-oci-layers",
+                "sourceClosureVerified": False, "distributionApproved": False,
+                "ociManifestChain": chain, "ociConfigDigest": config_digest,
+                "orderedLayers": inventories}
+
+
+def collect_historical_apk_inventory(image, component):
+    with tempfile.TemporaryDirectory(prefix="candidate-inventory-") as temporary:
+        archive = Path(temporary) / "candidate.tar"
+        command("docker", "image", "save", "--output", str(archive), image["ref"])
+        return historical_apk_inventory(archive, image, component)
+
+
+
 def collect(root):
     inputs = scan_inputs(root)
     source, version, images = inputs["source"], inputs["version"], inputs["images"]
@@ -404,6 +596,10 @@ def collect(root):
         image["alpineRelease"] = public_token(image_command(image["ref"], "cat", "/etc/alpine-release").decode().strip(), VERSION)
         image["apkDatabaseSha256"] = hashlib.sha256(raw).hexdigest()
         image["apkPackages"] = read_apk_inventory(raw, component)
+        image["historicalApkInventory"] = collect_historical_apk_inventory(image, component)
+        current = inspect_identity(image["ref"], source, version)
+        if any(image[key] != value for key, value in current.items()):
+            raise ValueError("Candidate identity changed during inventory")
     images["api"]["application"] = jar_inventory(reports / "manulattice.jar")
     images["api"]["javaVersion"] = image_version(images["api"]["ref"], "java", "-version", r'^openjdk version "([^"]+)"')
     images["web"]["nginxVersion"] = image_version(images["web"]["ref"], "nginx", "-v", r"^nginx version: nginx/(\S+)")
@@ -430,7 +626,7 @@ def collect(root):
         "buildInputs": {name: sha256_file(root / name) for name in INPUTS},
     }
     output.mkdir()
-    write_json(output / "inventory.json", inventory)
+    write_bounded_inventory(output / "inventory.json", inventory)
     write_json(output / "scan-summary.json", scans)
     write_json(output / "sbom-summary.json", sboms)
     validate_metadata_names(path.name for path in output.iterdir())
