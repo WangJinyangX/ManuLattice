@@ -126,6 +126,14 @@ try {
   const webSbom = join(verificationDirectory, 'web-production.spdx.json')
   docker(['cp', `${web}:/usr/share/licenses/manulattice/web-production.spdx.json`, webSbom])
   console.log(`Verified ${verifyWebProductionSbomFile(webSbom, join(root, 'web', 'package-lock.json'))} required Web production lock entries.`)
+  const webLock = JSON.parse(readFileSync(join(root, 'web', 'package-lock.json'), 'utf8'))
+  const devtoolsApiVersion = webLock.packages['node_modules/@vue/devtools-api']?.version
+  assert.ok(devtoolsApiVersion, 'Review the Web license supplement when the dependency changes')
+  const upstreamLicense = join(root, 'web', 'licenses', `vue-devtools-api-${devtoolsApiVersion}.LICENSE`)
+  const packagedLicense = join(verificationDirectory, 'vue-devtools-api.LICENSE')
+  docker(['cp', `${web}:/usr/share/licenses/manulattice/npm/@vue/devtools-api/LICENSE`, packagedLicense])
+  assert.deepEqual(readFileSync(packagedLicense), readFileSync(upstreamLicense),
+    'The exact upstream Vue Devtools API MIT text must accompany the production image')
   const db = compose(['ps', '-q', 'db'], { capture: true }).trim()
   assert.match(docker(['inspect', '-f', '{{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}', db],
     { capture: true }), new RegExp(project + '_database_alpine:/var/lib/postgresql'))
