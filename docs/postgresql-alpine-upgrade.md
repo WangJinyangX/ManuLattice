@@ -27,7 +27,7 @@ docker compose -p manulattice -f compose.yaml -f compose.images.yaml stop db
 
 下列目标恢复与切换示例采用当前主分支目录布局；使用旧标签作为目标时，按该标签的目录将 `deploy/compose/compose.images.yaml` 改回 `compose.images.yaml`。
 
-先在目标版本的检出中使用独立 Compose 项目名、空数据库卷和空闲 Web 端口验证恢复。配置数据库口令和目标应用镜像后，只启动数据库并创建应用角色。导入完成后再启动整套服务。此时 Flyway 会执行尚未应用的迁移，直至 V6。
+先在目标版本的检出中使用独立 Compose 项目名、空数据库卷和空闲 Web 端口验证恢复。当前数据库与角色初始化容器使用 UID/GID 70；按 [README 的口令文件说明](../README.md#运行发布版) 保证对应文件可读，不扩大访问权限。已有其他 UID 的旧数据目录必须逻辑恢复到新卷，不对原卷强行修改所有权。配置数据库口令和目标应用镜像后，只启动数据库并创建应用角色。导入完成后再启动整套服务。此时 Flyway 会执行尚未应用的迁移，直至 V6。
 
 数据库构建成功才允许恢复后续步骤；若失败，不得用残留旧标签启动。PowerShell 中分行执行构建命令后立即检查 `$LASTEXITCODE`，非零时 `throw` 并停止。
 
@@ -35,10 +35,11 @@ docker compose -p manulattice -f compose.yaml -f compose.images.yaml stop db
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml build db && \
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait db
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml run --rm --no-deps db-init
-docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml cp /secure/backup/manulattice-upgrade.dump db:/tmp/manulattice-upgrade.dump
-docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml exec -T db pg_restore -U manulattice_ops -d manulattice --clean --if-exists --single-transaction --exit-on-error /tmp/manulattice-upgrade.dump
+python3 -c 'import subprocess,sys; subprocess.run(sys.argv[2:], stdin=open(sys.argv[1], "rb"), check=True)' /secure/backup/manulattice-upgrade.dump docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml exec -T db pg_restore -U manulattice_ops -d manulattice --format=custom --clean --if-exists --single-transaction --exit-on-error
 docker compose -p manulattice-restore -f compose.yaml -f deploy/compose/compose.images.yaml up -d --no-build --wait
 ```
+
+使用 Python 3 将宿主受限备份以二进制标准输入传给容器的 `pg_restore`，避免复制成容器 root 拥有的文件或放宽原备份权限；Windows PowerShell 5.1 同样可以此方式执行（使用 `python` 并替换备份路径）。必须确认该恢复命令退出码为 0 才继续启动；非零时停止并排查。
 
 `--clean` 用于替换初始化任务预建的空 `app` schema，以上恢复命令仅用于新建的目标数据库。核对 Flyway V6、原账号登录、关键业务记录、文本排序和搜索。用演练项目的相同参数执行 `stop`。若演练后恢复了业务写入，正式切换前必须再次停写并重新导出最新备份。
 
@@ -59,7 +60,7 @@ docker compose -p manulattice -f compose.yaml -f deploy/compose/compose.images.y
 docker volume inspect manulattice_database_v040_new
 ```
 
-按上面的五条恢复命令依次操作，将 `-p manulattice-restore` 换成原项目名，并在每条命令的 Compose 文件列表末尾追加 `-f compose.upgrade.yaml`。使用正式端口和停写后的备份，按原部署附加可选 Agent 等配置。复核数据后再开放写入。**后续启动、停止和维护都要沿用新卷覆盖文件**，避免下次启动迁移了保留的原卷。
+按上面的恢复命令依次操作，将 `-p manulattice-restore` 换成原项目名，并在每条命令的 Compose 文件列表末尾追加 `-f compose.upgrade.yaml`。使用正式端口和停写后的备份，按原部署附加可选 Agent 等配置。复核数据后再开放写入。**后续启动、停止和维护都要沿用新卷覆盖文件**，避免下次启动迁移了保留的原卷。
 
 ### 回退
 
