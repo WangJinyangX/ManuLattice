@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { evaluateInvestigations, evaluationModels } from '../agent/evaluation/agent-eval.mjs'
 import { verifyWebProductionSbomFile } from './verify-web-sbom.mjs'
 import { databaseReference, prepareDatabase, requireDatabase } from './prepare-db.mjs'
+import { formatVerifiedImageIdentity } from './report-image-identity.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const flags = process.argv.slice(2)
@@ -115,12 +116,16 @@ try {
   const database = preparedDatabaseRef
     ? requireDatabase(preparedDatabaseRef, preparedDatabaseId)
     : prepareDatabase(env.MANULATTICE_DB_IMAGE)
-  console.log(`Verified local DB ${database.image}: ${database.imageId}`)
+  console.log(formatVerifiedImageIdentity('DB', database.imageId + ' ' + database.platform))
   if (imagesMode) {
-    for (const ref of [env.MANULATTICE_API_IMAGE, env.MANULATTICE_WEB_IMAGE, ...(agentMode ? [env.MANULATTICE_AGENT_IMAGE] : [])]) {
+    // Inspect the exact supplied reference, but do not echo caller-supplied environment values.
+    function reportCandidate(role, ref) {
       const identity = docker(['image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}', ref], { capture: true }).trim()
-      console.log(`Candidate ${ref}: ${identity}`)
+      console.log(formatVerifiedImageIdentity(role, identity))
     }
+    reportCandidate('API', env.MANULATTICE_API_IMAGE)
+    reportCandidate('Web', env.MANULATTICE_WEB_IMAGE)
+    if (agentMode) reportCandidate('Agent', env.MANULATTICE_AGENT_IMAGE)
   } else compose(['build', 'api', 'web', ...(agentMode ? ['agent'] : [])])
   stackStarted = true
   compose(['up', '-d', '--no-build', '--wait', '--wait-timeout', '180'])

@@ -103,7 +103,7 @@ jobs:
         working-directory: web
       - run: python3 -m unittest discover -s scripts -p test_candidate_metadata.py
       - run: python3 -m unittest discover -s scripts -p test_release_version.py
-      - run: node --test scripts/verify-web-sbom.test.mjs scripts/prepare-db.test.mjs
+      - run: node --test scripts/verify-web-sbom.test.mjs scripts/prepare-db.test.mjs scripts/report-image-identity.test.mjs
       - name: Prepare exact scanned local database for source verification
         run: node scripts/prepare-db.mjs --github-env
       - run: node scripts/verify-source.mjs --agent-stub
