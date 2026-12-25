@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { formatVerifiedImageIdentity } from './report-image-identity.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const recipe = join(root, 'deploy', 'docker', 'postgres')
@@ -149,5 +150,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert.ok(process.env.GITHUB_ENV, 'GitHub environment output is required')
     appendFileSync(process.env.GITHUB_ENV, `MANULATTICE_DB_IMAGE=${receipt.image}\nMANULATTICE_DB_IMAGE_ID=${receipt.imageId}\n`)
   }
-  console.log(`Verified local DB ${receipt.image}: ${receipt.imageId}`)
+  console.log(formatVerifiedImageIdentity('DB', receipt.imageId + ' ' + receipt.platform))
 }

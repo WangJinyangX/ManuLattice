@@ -44,6 +44,7 @@ INPUTS = (
     "web/Dockerfile", "web/.dockerignore", "web/package.json", "web/package-lock.json",
     "agent/Dockerfile", "agent/.dockerignore", "agent/requirements.txt", "LICENSE", "THIRD_PARTY.md",
     "scripts/prepare-db.mjs", "scripts/prepare-db.test.mjs",
+    "scripts/report-image-identity.mjs", "scripts/report-image-identity.test.mjs",
 ) + tuple("deploy/docker/postgres/" + name for name in DB_RECIPE_FILES)
 IMAGE_FIELDS = (
     '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
