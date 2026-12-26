@@ -18,6 +18,8 @@ node scripts/verify-source.mjs --agent-stub
 
 公开贡献只包含源码、合成夹具和可分发说明。真实凭据、业务数据、内部运行日志和恢复集留在本机，Agent 密钥保存在 Git 忽略的 `.env`。
 
+[常规检查](.github/workflows/checks.yml)覆盖所有 PR、主线推送和标签推送。普通工作分支推送后，创建 PR 即可验证合并预览。开 PR 前需要在 GitHub 验证时，可在 Actions 中选择该分支手动运行 ManuLattice checks。
+
 需要验证新候选时，先确认精确来源提交及实际适用的验收范围，按授权运行 [候选元数据检查](.github/workflows/candidate-inspection.yml)。该工作流只有只读仓库权限，执行现有构建、合成业务回归和扫描，仅上传筛选后的包身份、来源、扫描/SBOM 摘要与校验 metadata，不上传原始扫描报告或原始 SBOM；不上传应用镜像，不创建正式版本，不能作为可推广制品。此检查不发布制品，也不代替完整候选与分发材料的独立验收。
 
 当前 [v0.4.2 正式发行](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 来自已验收的固定候选，实际[受控推广记录](https://github.com/WangJinyangX/ManuLattice/actions/runs/51528918128)保留于历史。它与历史直接推送、再建草稿发行的旧手动入口不是同一流程；旧入口已退役，不再是主线可调用的发布命令。未来版本须在独立审查后配置适用于该次精确候选的受控推广：先公开并实际取得完整项目源码、对应源与许可材料，再推广已验证的同一候选镜像，核对正式摘要和匿名获取；不得覆写历史版本。候选检查不构成发布授权或通用发布入口。
