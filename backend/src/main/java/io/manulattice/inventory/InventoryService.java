@@ -202,20 +202,4 @@ public class InventoryService {
             return commands.audit(scope,"STOCK_COUNT_"+next,id,input.version()+1,request,Map.of("state",next,"reason",outcome));
         });
     }
-
-    @Transactional
-    public Receipt reserve(UUID factory, UUID actor, UUID key, UUID demand, UUID lotId, UUID location,
-                           long quantity,UUID request) {
-        var scope = access.require(factory,actor,true,WAREHOUSE);
-        if (quantity <= 0) throw ApiException.invalid("预留数量必须大于零。");
-        return commands.once(scope,"reserve-stock",key,List.of(demand,lotId,location,quantity),() -> {
-            var lot = stock.lockLot(factory,lotId);
-            stock.requireReleased(lot);
-            UUID reservation = UUID.randomUUID();
-            stock.post(factory,lotId,location,demand,reservation,"RESERVE",0,quantity,null);
-            jdbc.update("INSERT INTO stock_reservation(factory_id,id,lot_id,location_id,demand_id,quantity) VALUES (?,?,?,?,?,?)",
-                    factory,reservation,lotId,location,demand,quantity);
-            return commands.audit(scope,"STOCK_RESERVED",reservation,1,request,Map.of("demandId",demand));
-        });
-    }
 }

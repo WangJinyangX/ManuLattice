@@ -5,7 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.manulattice.ManuLattice;
 import io.manulattice.http.ApiException;
-import io.manulattice.inventory.InventoryService;
+import io.manulattice.inventory.StockLedger;
+import io.manulattice.operations.BusinessCommands;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -35,6 +36,7 @@ import org.springframework.boot.web.server.servlet.context.ServletWebServerAppli
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
@@ -295,13 +297,13 @@ class IdentityIntegrationTest {
                 409,"COUNT_BASELINE_CHANGED");
         business(warehouse,"/inventory/transfers/"+transfer+"/reverse",Map.of());
         assertThat(balance(warehouse,lot,source).get("onHand").asString()).isEqualTo("60");
-        var service = app.getBean(InventoryService.class);
         var actor = UUID.fromString(body(warehouse.get("/api/v1/session/me")).get("id").asString());
         var otherActor = UUID.fromString(body(secondWarehouse.get("/api/v1/session/me")).get("id").asString());
         UUID factory = UUID.fromString(east);
         UUID batch = UUID.fromString(lot);
         UUID position = UUID.fromString(source);
-        var reservations = race(() -> reserve(service,factory,actor,batch,position), () -> reserve(service,factory,otherActor,batch,position));
+        var reservations = race(() -> reserveFixture(factory,actor,batch,position),
+                () -> reserveFixture(factory,otherActor,batch,position));
         assertThat(reservations).containsExactlyInAnyOrder("OK","INSUFFICIENT_STOCK");
         assertThat(balance(warehouse,lot,source).get("available").asString()).isEqualTo("20");
         long baseline = balance(warehouse,lot,source).get("version").asLong();
@@ -360,9 +362,26 @@ class IdentityIntegrationTest {
         return total;
     }
 
-    private static String reserve(InventoryService inventory,UUID factory,UUID actor,UUID lot,UUID position) {
+    // This stock-count fixture has no execution or frozen BOM required by MaterialFlow.
+    private static String reserveFixture(UUID factory, UUID actor, UUID lot, UUID position) {
+        var tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
+        var stock = app.getBean(StockLedger.class);
+        var commands = app.getBean(BusinessCommands.class);
         try {
-            inventory.reserve(factory,actor,UUID.randomUUID(),UUID.randomUUID(),lot,position,40,UUID.randomUUID());
+            tx.executeWithoutResult(status -> {
+                var scope = app.getBean(FactoryAuthorization.class).require(factory, actor, true, IdentityTypes.Role.WAREHOUSE);
+                UUID demand = UUID.randomUUID();
+                commands.once(scope, "reserve-stock", UUID.randomUUID(), List.of(demand, lot, position, 40), () -> {
+                    stock.requireReleased(stock.lockLot(factory, lot));
+                    UUID reservation = UUID.randomUUID();
+                    stock.post(factory, lot, position, demand, reservation, "RESERVE", 0, 40, null);
+                    app.getBean(JdbcTemplate.class).update("""
+                            INSERT INTO stock_reservation(factory_id,id,lot_id,location_id,demand_id,quantity)
+                            VALUES (?,?,?,?,?,40)
+                            """, factory, reservation, lot, position, demand);
+                    return commands.audit(scope, "STOCK_RESERVED", reservation, 1, UUID.randomUUID(), Map.of("demandId", demand));
+                });
+            });
             return "OK";
         } catch (ApiException error) {
             return error.code();

@@ -524,6 +524,7 @@ class ProductionIntegrationTest {
         String a=id(body(attempts.stream().filter(result->result.statusCode()==200).findFirst().orElseThrow()));
         String b=execution(work,2,"40");
         String lotA=rawLot("REMAKE-A"),mixA=rawLot("REMAKE-X"),mixB=rawLot("REMAKE-Y");
+        competeForStock(a,b,lotA,location);
         reserveIssue(a,lotA,location,"60");
         runProduct(a,cutting,bending,location,"60");
         String finishedA=run(a).get("finishedLotId").asString();
@@ -533,9 +534,10 @@ class ProductionIntegrationTest {
         command(warehouse,"/executions/"+b+"/reservations",Map.of("lines",List.of(
                 Map.of("lotId",mixA,"locationId",location,"quantity","15"),
                 Map.of("lotId",mixB,"locationId",location,"quantity","25"))));
-        for(var reservation:run(b).get("reservations")) {
-            command(warehouse,"/executions/"+b+"/reservations/"+id(reservation)+"/issue",
-                    Map.of("quantity",reservation.get("remaining").asString()));
+        var mixedReservations=run(b).get("reservations");
+        for(String quantity:List.of("15","25")) {
+            var reservation=find(mixedReservations,"remaining",quantity);
+            command(warehouse,"/executions/"+b+"/reservations/"+id(reservation)+"/issue",Map.of("quantity",quantity));
         }
         var issued=run(b).get("issues").findValues("id");
         command(warehouse,"/executions/"+b+"/issues/"+issued.getFirst().asString()+"/return",Map.of("version",1,"quantity","5"));
@@ -696,9 +698,30 @@ class ProductionIntegrationTest {
     private static Map<String,Object> booking(JsonNode step,String device,OffsetDateTime start,int minutes){
         return Map.of("version",step.get("version").asLong(),"deviceId",device,"start",start.toString(),"end",start.plusMinutes(minutes).toString());
     }
+    private static void competeForStock(String first,String second,String lot,String location) throws Exception {
+        var other=worker(admin,"manufacturing-warehouse-second","WAREHOUSE");
+        var request=Map.of("lines",List.of(Map.of("lotId",lot,"locationId",location,"quantity","40")));
+        String balance="/inventory/balances?lotId="+lot+"&locationId="+location;
+        assertThat(details(warehouse,balance).get(0).get("available").asString()).isEqualTo("60");
+        var attempts=race(
+                ()->warehouse.submit(factory+"/executions/"+first+"/reservations",request,UUID.randomUUID()),
+                ()->other.submit(factory+"/executions/"+second+"/reservations",request,UUID.randomUUID()));
+        assertThat(attempts.stream().map(response->response.statusCode())).containsExactlyInAnyOrder(200,409);
+        boolean firstWon=attempts.getFirst().statusCode()==200;
+        String winner=firstWon?first:second;
+        String loser=firstWon?second:first;
+        assertFailure(attempts.get(firstWon?1:0),409,"INSUFFICIENT_STOCK");
+        assertThat(run(loser).get("reservations").size()).isZero();
+        assertThat(run(winner).get("reservations").findValuesAsString("remaining")).containsExactly("40");
+        assertThat(details(warehouse,balance).get(0).get("available").asString()).isEqualTo("20");
+        command(warehouse,"/executions/"+winner+"/release-reservations",Map.of());
+        assertThat(run(winner).get("reservations").findValuesAsString("remaining")).containsExactly("0");
+        assertThat(details(warehouse,balance).get(0).get("available").asString()).isEqualTo("60");
+    }
+
     private static void reserveIssue(String run,String lot,String location,String qty){
         command(warehouse,"/executions/"+run+"/reservations",Map.of("lines",List.of(Map.of("lotId",lot,"locationId",location,"quantity",qty))));
-        String reservation=id(run(run).get("reservations").get(0));
+        String reservation=id(find(run(run).get("reservations"),"remaining",qty));
         command(warehouse,"/executions/"+run+"/reservations/"+reservation+"/issue",Map.of("quantity",qty));
     }
     private static void start(String run,int index){
