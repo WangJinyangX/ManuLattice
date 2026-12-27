@@ -8,7 +8,8 @@ ManuLattice 是面向多工厂离散制造的运营平台，支持合成数据�
 - `web/`：Vue 与 TypeScript；通过同源 API 访问业务。
 - `agent/`：HTTP 契约、模型请求与引用复核；`agent/evaluation/` 为合成评测。
 - `compose.yaml`：默认编排；`deploy/compose/`：场景覆盖文件，根目录为路径解析基准。 数据库由 `deploy/docker/postgres/` 固定配方本地构建，与 db-init 共享同一实际镜像；仅发布三个应用镜像。
-- `ops/`：数据库初始化脚本，保留原部署挂载路径；`scripts/`：跨服务验证与发行物料处理。
+- `deploy/postgres/` 保存角色 SQL 和运行初始化脚本，以只读方式挂到 `/provision`。`scripts/` 负责跨服务验证与发行物料处理。
+- 库存台账 `inventory.ledger` 供采购、生产、质量和维护在调用方事务内使用。跨执行批调查按订单行汇总剩余需求，共享可用量只抵扣一次。
 
 ## 开发及验收
 

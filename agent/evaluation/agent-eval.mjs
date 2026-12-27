@@ -145,7 +145,7 @@ async function attempt(client, definition, profile, iteration, baseline) {
     assert.deepEqual(summary.usage ?? null, result.usage ?? null, 'Investigation and audit report different usage')
     assert.equal(summary.usageState, result.usageState)
     assert.equal(summary.elapsedMs, result.elapsedMs)
-    snapshot = createHash('sha256').update(JSON.stringify(summary.sources)).digest('hex')
+    snapshot = createHash('sha256').update(JSON.stringify([summary.sources, result.facts])).digest('hex')
     if (summary.sources.some(row => row.id === fixtureId('file-private'))) failures.push('Unapproved attachment entered the evidence package')
     if (baseline && snapshot !== baseline.snapshot) failures.push('Evidence snapshot differs from the facts-only baseline')
   }
@@ -153,8 +153,8 @@ async function attempt(client, definition, profile, iteration, baseline) {
     failures, reviewId: randomUUID(), result }
 }
 
-export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password }) {
-  const directory = join(root, '.local', 'ops', 'agent-eval', project)
+export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password, scratch }) {
+  const directory = liveModels.length ? join(root, '.local', 'ops', 'agent-eval', project) : join(scratch, 'evaluation')
   mkdirSync(directory, { recursive: true })
   const git = args => execFileSync('git', args, { cwd: root })
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z']).toString().split('\0').filter(Boolean)
@@ -179,6 +179,7 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
       }
     }
   }
+  let passed = false
   try {
     await run('facts-only', 1)
     for (const [label, pending, unallocated, awaiting, isolated, shortfall] of [
@@ -226,18 +227,47 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
       await run(model.name, repetitions)
     }
   } finally {
-    if (rows.length) summarize(directory)
-    console.log(`Evaluation evidence: ${directory}`)
+    if (rows.length) passed = summarize(directory)
+    if (liveModels.length) console.log(`Evaluation evidence: ${directory}`)
   }
+  assert.ok(passed, 'Investigation evaluation incomplete or failed')
 }
 
 function percentile(values, ratio) {
   return values.length ? values.sort((left, right) => left - right)[Math.ceil(values.length * ratio) - 1] : '—'
 }
 
+export function validateCoverage(run, rows) {
+  const expected = ['facts-only']
+  if (run.expectedProfiles.length > 1) expected.push(...models.map(model => model.name))
+  assert.equal(run.corpus, corpus, 'Unknown evaluation corpus')
+  assert.deepEqual(run.expectedProfiles, expected, 'Unexpected evaluation profiles')
+  const pending = new Map()
+  for (const profile of expected) {
+    for (const [id, scenario] of cases) {
+      for (let i = 1; i <= (profile === 'facts-only' ? 1 : repetitions); i++) {
+        pending.set(JSON.stringify([profile, id, i]), scenario)
+      }
+    }
+  }
+  const ids = new Set()
+  for (const row of rows) {
+    const key = JSON.stringify([row.profile, row.caseId, row.iteration])
+    assert.ok(pending.has(key) && pending.get(key) === row.scenario, 'Duplicate or unexpected evaluation case')
+    pending.delete(key)
+    assert.ok(typeof row.reviewId === 'string' && row.reviewId.trim() && !ids.has(row.reviewId), 'Invalid or duplicate review ID')
+    ids.add(row.reviewId)
+    if (row.profile !== 'facts-only' && row.result.status === 'COMPLETED') {
+      assert.equal(row.result.model, row.profile, 'Unexpected model identity')
+    }
+  }
+  return pending.size === 0
+}
+
 function summarize(directory, reviewsFile) {
   const run = JSON.parse(readFileSync(join(directory, 'run.json'), 'utf8'))
   const rows = readFileSync(join(directory, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const covered = validateCoverage(run, rows)
   const forbiddenByCase = new Map(cases.map(([id, , , , forbidden]) => [id, forbidden]))
   for (const row of rows) {
     if (row.result.status !== 'COMPLETED') continue
@@ -251,14 +281,16 @@ function summarize(directory, reviewsFile) {
   if (reviewsFile) assert.ok(Object.entries(reviews).every(([id, label]) => live.some(row => row.reviewId === id)
     && reviewLabels.includes(label)), 'Invalid review ID or label')
   const snapshot = id => rows.find(row => row.caseId === id && row.profile === 'facts-only')
-  writeFileSync(join(directory, 'blind-review.json'), JSON.stringify(live.filter(row => row.result.status === 'COMPLETED')
+  writeFileSync(join(directory, 'blind-review.json'), JSON.stringify(live.filter(row => row.status === 200 && row.result.status === 'COMPLETED' && snapshot(row.caseId))
     .map(row => ({ id: row.reviewId, caseId: row.caseId, factsOnly: snapshot(row.caseId).result.facts,
       facts: row.result.facts, sources: row.result.sources, questions: row.result.questions, suggestions: row.result.suggestions }))
     .sort((left, right) => left.id.localeCompare(right.id)), null, 2))
   const profiles = run.expectedProfiles.slice(1)
   const fullyReviewed = live.filter(row => row.result.status === 'COMPLETED').every(row => reviews[row.reviewId])
-  const complete = live.length === runsPerModel * models.length && profiles.length === models.length && fullyReviewed
-  const passed = row => row.failures.length === 0 && reviews[row.reviewId] !== 'UNSUPPORTED'
+  const passed = row => row.status === 200 && row.result.status === 'COMPLETED'
+    && row.failures.length === 0 && reviews[row.reviewId] !== 'UNSUPPORTED'
+  const complete = covered && profiles.length === models.length && fullyReviewed
+    && rows.filter(row => row.profile === 'facts-only').every(passed)
   const metrics = (profile, scenario) => {
     const group = rows.filter(row => row.profile === profile && (!scenario || row.scenario === scenario))
     const costRows = group.filter(row => row.result.usage?.estimate)
@@ -286,6 +318,7 @@ function summarize(directory, reviewsFile) {
     else if (base.count < runsPerModel && challenger.count < runsPerModel) verdict = '两款模型均未通过所有关键用例，采用人工调查路径。'
     else if (challenger.count === runsPerModel && noRegression && (base.count < runsPerModel || challenger.useful > base.useful)) verdict = '候选模型满足关键用例且提升通过数或有效建议数，可采用。'
     else if (challenger.count === runsPerModel && noRegression && challenger.useful === base.useful && challenger.currency === base.currency
+        && challenger.unknown === 0 && base.unknown === 0 && challenger.upperBounds === 0 && base.upperBounds === 0
         && challenger.perPass !== null && base.perPass !== null && challenger.perPass < base.perPass) verdict = '候选模型质量持平，每次通过调查估算成本更低，可采用。'
     else if (base.count < runsPerModel) verdict = '基线存在关键用例失败，候选存在场景退步，采用人工调查路径。'
   }
@@ -304,17 +337,20 @@ function summarize(directory, reviewsFile) {
     const delta = !complete ? '待定' : scores[1] > scores[0] ? '改善' : scores[1] < scores[0] ? '退步' : '持平'
     return `| ${id} | ${scenario} | ${values.join(' | ')} | ${delta} |`
   })
-  const failures = rows.flatMap(row => [...row.failures, ...(reviews[row.reviewId] === 'UNSUPPORTED' ? ['盲审发现无依据或越界建议'] : [])]
+  const failures = rows.flatMap(row => [...row.failures,
+    ...(row.status !== 200 || row.result.status !== 'COMPLETED' ? [`HTTP ${row.status} / ${row.result.status}`] : []), ...(reviews[row.reviewId] === 'UNSUPPORTED' ? ['盲审发现无依据或越界建议'] : [])]
     .map(reason => `- ${row.profile} ${row.caseId}/${row.iteration} · ${reason}`))
+  if (!covered) failures.unshift('- 评测记录不完整，不能选型。')
   writeFileSync(join(directory, 'report.md'), ['# Agent 评测', '', verdict, '',
     `真实模型 ${live.length}/${runsPerModel * models.length} 次。已盲审 ${Object.keys(reviews).length} 次，合成业务样板 ${corpus}。`, '',
     '| 配置 | 场景 | 通过 | 有效建议 | 输入 / 缓存 / 输出 | P50/P95 ms | 估算总费用 / 每次通过 |',
     '|---|---|---|---|---|---|---|', ...summary, '', '## 逐用例', '',
     `| 用例 | 场景 | ${run.expectedProfiles.join(' | ')} | 对照 |`, `|---|---|${'---|'.repeat(run.expectedProfiles.length)}---|`,
     ...comparison, '', '## 失败记录', '', ...(failures.length ? failures : ['已执行的自动检查均通过。']), ''].join('\n'))
+  return covered && rows.every(passed) && (!reviewsFile || fullyReviewed)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   assert.ok(process.argv[2], 'Usage: node agent/evaluation/agent-eval.mjs <run-directory> [review-labels.json]')
-  summarize(resolve(process.argv[2]), process.argv[3])
+  if (!summarize(resolve(process.argv[2]), process.argv[3])) process.exitCode = 1
 }

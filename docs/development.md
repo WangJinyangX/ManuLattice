@@ -4,7 +4,7 @@
 
 ## 开发检查
 
-本节为当前主分支和 v0.4.2 的目录布局；固定 v0.4.1 标签的旧版验证脚本仍位于 `ops/`，具体命令以该标签的 README 为准。
+本节对应主线检出。数据库运行时的角色初始化脚本在 `deploy/postgres/`，本地镜像配方在 `deploy/docker/postgres/`。
 
 后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.19.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
 
@@ -20,13 +20,14 @@ npm ci
 npm run build
 npx playwright install chromium
 cd ..
-python3 -m unittest discover -s scripts -p test_candidate_metadata.py
-python3 -m unittest discover -s scripts -p test_release_version.py
-node --test scripts/verify-web-sbom.test.mjs scripts/prepare-db.test.mjs scripts/report-image-identity.test.mjs
+python3 -m unittest discover -s scripts -p 'test_*.py'
+node --test scripts/*.test.mjs agent/evaluation/*.test.mjs
 node scripts/verify-source.mjs
 ```
 
-Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，运行后停止该项目并保留验证卷。脚本的输出会记录项目名。 本地集成测试需先成功构建、扫描数据库，Testcontainers 不会隐式拉取或替换已验收的本地数据库镜像。
+Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，完成冷启动读回后移除本次容器、网络、测试卷和临时构建标签。脚本只接受项目独占卷和网络，保留外部传入的已验收镜像。失败或正常中断也执行清理。强制终止时按日志中的项目名、实际挂载和标签核对残留，再精确处理。禁止套用日常卷映射。
+
+本地集成测试需先成功构建、扫描数据库，Testcontainers 不会隐式拉取或替换已验收的本地数据库镜像。
 
 Windows PowerShell 在项目根目录先执行下列同等准备，再进入 `backend` 目录运行 `.\mvnw.cmd -B -ntp verify`：
 

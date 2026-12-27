@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { checkIsolation, releaseScratch } from './verification-resources.mjs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
@@ -35,7 +35,30 @@ const port = await new Promise((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve(port))
   })
 })
-const secrets = mkdtempSync(join(tmpdir(), 'manulattice-source-'))
+mkdirSync(join(root, '.local'), { recursive: true })
+const scratch = mkdtempSync(join(root, '.local', project + '-'))
+const secrets = join(scratch, 'secrets')
+mkdirSync(secrets, { mode: 0o700 })
+let stackStarted = false
+let buildStarted = false
+let ownedDatabase
+function cleanup() {
+  if (stackStarted) compose(['down', '--volumes'])
+  if (buildStarted || ownedDatabase) {
+    const tags = docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], { capture: true }).split(/\r?\n/)
+    for (const tag of [env.MANULATTICE_API_IMAGE, env.MANULATTICE_WEB_IMAGE, env.MANULATTICE_AGENT_IMAGE]) {
+      if (buildStarted && tag?.endsWith(':' + project) && tags.includes(tag)) docker(['image', 'rm', tag])
+    }
+    if (ownedDatabase) {
+      if (tags.includes(env.MANULATTICE_DB_IMAGE)) docker(['image', 'rm', env.MANULATTICE_DB_IMAGE])
+      releaseScratch(ownedDatabase)
+    }
+  }
+  releaseScratch(scratch)
+}
+process.once('exit', cleanup)
+process.once('SIGINT', () => process.exit(130))
+process.once('SIGTERM', () => process.exit(143))
 const bad = join(secrets, 'invalid-fixture')
 const repeat = join(secrets, 'repeat-fixture')
 mkdirSync(bad, { mode: 0o700 })
@@ -87,7 +110,7 @@ if (process.env.MANULATTICE_VERIFY_COMPOSE_OVERRIDE) {
   composeArgs.push('-f', process.env.MANULATTICE_VERIFY_COMPOSE_OVERRIDE)
 }
 
-function docker(args, { capture = false, environment = env, expectedFailure = false, input } = {}) {
+function docker(args, { capture = false, environment = env, expectedFailure = false, input, stdoutOnly = false } = {}) {
   const result = spawnSync('docker', args, {
     cwd: root, env: environment, encoding: 'utf8', input, stdio: capture ? 'pipe' : 'inherit',
   })
@@ -97,7 +120,7 @@ function docker(args, { capture = false, environment = env, expectedFailure = fa
   } else {
     assert.equal(result.status, 0, result.stderr || `docker ${args.join(' ')}`)
   }
-  return capture ? result.stdout.trim() + '\n' + result.stderr.trim() : ''
+  return stdoutOnly ? result.stdout.trim() : capture ? result.stdout.trim() + '\n' + result.stderr.trim() : ''
 }
 
 function compose(args, options) {
@@ -108,14 +131,19 @@ const existing = docker(['ps', '-a', '-q', '--filter', 'label=com.docker.compose
 assert.equal(existing.trim(), '', 'The verification project must start without containers')
 const volumes = docker(['volume', 'ls', '-q', '--filter', 'label=com.docker.compose.project=' + project], { capture: true })
 assert.equal(volumes.trim(), '', 'The verification project must start without volumes')
+const output = { capture: true, stdoutOnly: true }
+const config = JSON.parse(compose(['config', '--format', 'json'], output))
+checkIsolation(project, config, docker(['volume', 'ls', '-q'], output).split(/\r?\n/),
+  docker(['network', 'ls', '--format', '{{.Name}}'], output).split(/\r?\n/))
+const existingTags = docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], output).split(/\r?\n/)
+if (!imagesMode) assert.ok(!existingTags.some(tag => tag.endsWith(':' + project)), 'Verification tag already exists')
 
 const url = 'http://127.0.0.1:' + port
 console.log(`Isolated project ${project}; environment ${url}`)
-let stackStarted = false
 try {
   const database = preparedDatabaseRef
     ? requireDatabase(preparedDatabaseRef, preparedDatabaseId)
-    : prepareDatabase(env.MANULATTICE_DB_IMAGE)
+    : prepareDatabase(env.MANULATTICE_DB_IMAGE, directory => { ownedDatabase = directory })
   console.log(formatVerifiedImageIdentity('DB', database.imageId + ' ' + database.platform))
   if (imagesMode) {
     // Inspect the exact supplied reference, but do not echo caller-supplied environment values.
@@ -126,7 +154,10 @@ try {
     reportCandidate('API', env.MANULATTICE_API_IMAGE)
     reportCandidate('Web', env.MANULATTICE_WEB_IMAGE)
     if (agentMode) reportCandidate('Agent', env.MANULATTICE_AGENT_IMAGE)
-  } else compose(['build', 'api', 'web', ...(agentMode ? ['agent'] : [])])
+  } else {
+    buildStarted = true
+    compose(['build', 'api', 'web', ...(agentMode ? ['agent'] : [])])
+  }
   stackStarted = true
   compose(['up', '-d', '--no-build', '--wait', '--wait-timeout', '180'])
   const web = compose(['ps', '-q', 'web'], { capture: true }).trim()
@@ -136,7 +167,7 @@ try {
   const expectedWebImage = docker(['image', 'inspect', '--format', '{{.Id}}', env.MANULATTICE_WEB_IMAGE],
     { capture: true }).trim()
   assert.equal(docker(['inspect', '--format', '{{.Image}}', web], { capture: true }).trim(), expectedWebImage)
-  const verificationDirectory = join(root, '.local', 'ops', project)
+  const verificationDirectory = join(scratch, 'artifacts')
   mkdirSync(verificationDirectory, { recursive: true })
   const webSbom = join(verificationDirectory, 'web-production.spdx.json')
   docker(['cp', `${web}:/usr/share/licenses/manulattice/web-production.spdx.json`, webSbom])
@@ -186,10 +217,10 @@ try {
     const fixture = readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'), 'utf8')
     compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       { capture: true, input: fixture })
-    await evaluateInvestigations({ root, url, project, compose, docker, liveModels, env,
+    await evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, scratch,
       password: values['bootstrap-password'] })
   } else {
-    const results = join(root, '.local', 'ops', project, 'browser')
+    const results = join(verificationDirectory, 'browser')
     const browser = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--output', results], {
       cwd: join(root, 'web'), stdio: 'inherit', env: {
         ...baseEnv,
@@ -210,6 +241,6 @@ try {
   assert.equal(current.status, 200)
   console.log(`${imagesMode ? 'Image' : 'Source'} installation, cold-start and ${evaluation ? 'Agent evaluation' : 'browser acceptance'} passed.`)
 } finally {
-  if (stackStarted) compose(['stop'])
-  console.log(`Verification project retained in stopped state if created: ${project}`)
+  process.off('exit', cleanup)
+  cleanup()
 }

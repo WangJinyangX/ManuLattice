@@ -1,0 +1,64 @@
+name: Promote verified ManuLattice candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_manifest:
+        description: Compact reviewed JSON manifest including evidence and public release assets
+        type: string
+        required: true
+      manifest_sha256:
+        description: SHA-256 of the exact UTF-8 manifest
+        type: string
+        required: true
+      candidate_sha256:
+        description: Independently verified OCI archive SHA-256
+        type: string
+        required: true
+
+concurrency:
+  group: verified-manulattice-promotion
+  cancel-in-progress: false
+
+env:
+  REVIEWED_MANIFEST: ${{ inputs.reviewed_manifest }}
+  MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+  CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+
+permissions: {}
+
+jobs:
+  preflight:
+    if: github.repository == 'WangJinyangX/ManuLattice' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Independently verify public source and same immutable candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/promote_verified_candidate.py preflight
+  promote:
+    needs: preflight
+    if: github.repository == 'WangJinyangX/ManuLattice' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify again and push only the previously accepted images
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/promote_verified_candidate.py promote

@@ -84,7 +84,7 @@ class IdentityIntegrationTest {
         database.start();
         var running = DockerClientFactory.instance().client().inspectContainerCmd(database.getContainerId()).exec();
         assertThat(running.getImageId()).isEqualTo(DATABASE_IMAGE_ID);
-        var roles = Path.of("../ops/db-roles.sql").toAbsolutePath();
+        var roles = Path.of("../deploy/postgres/db-roles.sql").toAbsolutePath();
         assertThat(Files.isRegularFile(roles)).isTrue();
         database.copyFileToContainer(MountableFile.forHostPath(roles), "/tmp/db-roles.sql");
         var initialized = database.execInContainer("env", "MIGRATE_PASSWORD=" + MIGRATION,
