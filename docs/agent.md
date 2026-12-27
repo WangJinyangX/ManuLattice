@@ -40,6 +40,10 @@ docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compo
 
 工厂身份管理员可在「授权审计 → Agent 调查用量与费用」按日期查询模型、Token、调用状态和估算费用。单次记录还显示耗时。用量按已计量、未调用和未知分类，估算按币种汇总。缺缓存明细时用未缓存费率估计上界，缺少用量或费率时显示未知。费用按配置的费率计算，以供应商账单为准。调查失败时可用相同的 Compose 配置执行 `logs agent api`，核对模型地址、模型标识和出网连通性。
 
+## 交期缺料口径
+
+订单详情只列未分配生产额度的需求。调查按订单行的冻结 BOM 汇总未分配额度及未完工的非返工执行批，先逐批扣除消耗、可用线边料和预留，再按物料扣一次共享库存。例如两批各需 60、40 件，合计可用 60 件，缺口为 40 件。未收采购单列，不能当作现货。超过 30 个开放批次时只报告已核查部分，并标明证据截断。
+
 ## Agent 业务评测
 
 `node scripts/verify-source.mjs --agent-eval` 在新建的隔离数据库中验证 17 个合成调查用例（6 个质量、11 个交期）、引用、事实直出基线和用量汇总。`node scripts/verify-source.mjs --agent-eval --agent-model` 还会用 `gpt-5.4-mini-2026-03-17` 和 `gpt-5.4-2026-03-05` 各逐题运行 3 次，合计 102 次。真实模式读取本地 `.env` 或进程环境中的 `MANULATTICE_MODEL_ENDPOINT` 和 `LLM_API_KEY`，只发送合成证据。使用非 OpenAI 官方端点时，可在 `MANULATTICE_EVAL_TARIFFS` 中提供该端点的两条 JSON 费率记录以计算费用。

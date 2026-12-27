@@ -56,9 +56,10 @@ class SchedulingService {
     public List<Candidate> candidates(UUID factory,UUID actor,UUID step) {
         access.require(factory,actor,false,PLANNER);
         var source=data.require("""
-                SELECT s.*,e.target FROM execution_step s JOIN execution_batch e ON (s.factory_id,s.execution_id)=(e.factory_id,e.id)
+                SELECT s.*,e.target,e.state AS run_state FROM execution_step s JOIN execution_batch e ON (s.factory_id,s.execution_id)=(e.factory_id,e.id)
                 WHERE s.factory_id=? AND s.id=?
                 """,factory,step);
+        requireRunOpen(source.get("run_state"));
         state(source,"PLANNED");
         long duration=standardMinutes(source,number(source,"target"));
         var now=now();
@@ -104,7 +105,7 @@ class SchedulingService {
         if(!end.isAfter(start)) throw ApiException.invalid("预约结束时间须晚于开始时间。");
         return commands.once(scope,"confirm-device-booking",key,List.of(step,input.version(),input.deviceId(),start,end),()->{
             var locked=runs.lockStep(factory,step); state(locked.step(),"PLANNED"); version(locked.step(),input.version());
-            requireRunOpen(locked.run());
+            requireRunOpen(locked.run().run().get("state"));
             var existing=activeBooking(factory,step);
             UUID device=input.deviceId();
             var devices=existing==null?List.of(device):List.of(id(existing,"device_id"),device).stream().distinct().sorted().toList();
@@ -160,7 +161,7 @@ class SchedulingService {
         var scope=access.require(factory,actor,true,PLANNER);
         return commands.once(scope,"cancel-device-booking",key,List.of(step,expected),()->{
             var locked=runs.lockStep(factory,step); state(locked.step(),"PLANNED"); version(locked.step(),expected);
-            requireRunOpen(locked.run());
+            requireRunOpen(locked.run().run().get("state"));
             var booking=requireBooking(factory,step);
             lockDevice(factory,id(booking,"device_id"));
             jdbc.update("UPDATE device_booking SET active=false WHERE factory_id=? AND id=?",factory,id(booking,"id"));
@@ -174,7 +175,7 @@ class SchedulingService {
         var scope=access.require(factory,actor,true,OPERATOR);
         return commands.once(scope,"start-production-step",key,List.of(step,expected),()->{
             var locked=runs.lockStep(factory,step); state(locked.step(),"PLANNED"); version(locked.step(),expected);
-            requireRunOpen(locked.run());
+            requireRunOpen(locked.run().run().get("state"));
             runs.requireNoPendingException(factory,locked.execution());
             var booking=requireBooking(factory,step);
             UUID device=id(booking,"device_id");
@@ -319,8 +320,8 @@ class SchedulingService {
         return duration;
     }
 
-    private static void requireRunOpen(ProductionRuns.LockedRun run) {
-        if(!List.of("PLANNED","RUNNING").contains(run.run().get("state"))) {
+    private static void requireRunOpen(Object state) {
+        if(!List.of("PLANNED","RUNNING").contains(state)) {
             throw ApiException.conflict("EXECUTION_NOT_OPEN","执行批当前不可排产或开工。");
         }
     }

@@ -8,7 +8,7 @@ import io.manulattice.http.ApiException;
 import io.manulattice.identity.FactoryAuthorization;
 import io.manulattice.identity.FactoryAuthorization.Scope;
 import io.manulattice.identity.IdentityTypes.Role;
-import io.manulattice.inventory.StockLedger;
+import io.manulattice.inventory.ledger.StockLedger;
 import io.manulattice.operations.BusinessCommands;
 import io.manulattice.operations.BusinessData;
 import jakarta.servlet.http.HttpServletRequest;

@@ -92,6 +92,10 @@ class ProductionIntegrationTest {
         String work=command(planner,"/sales-lines/"+line+"/work-order",Map.of("version",2,"routeId",route));
         String first=execution(work,1,"60");
         String second=execution(work,2,"40");
+        var shortage=investigate(planner,"DELIVERY",line);
+        assertThat(shortage.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(shortage.get("facts").findValuesAsString("text"))
+                .filteredOn(text->text.contains("缺料")).singleElement().asString().contains("缺料 40","放行可用 60");
         assertFailure(planner.submit(factory+"/work-orders/"+work+"/executions",Map.of("version",3,"quantity","1"),UUID.randomUUID()),
                 409,"WORK_CAPACITY_EXCEEDED");
         assertFailure(planner.submit(factory+"/sales-lines/"+line+"/refresh-demand",Map.of("version",2),UUID.randomUUID()),
@@ -130,8 +134,10 @@ class ProductionIntegrationTest {
         model.response=input->Map.of("status","COMPLETED","decision",Map.of("factIds",List.of("delivery-state"),
                 "questions",List.of(),"suggestions",List.of()),"usage",Map.of("inputTokens",123,"outputTokens",42));
         try {
+            var beforeFailure=productionSnapshot();
             var omitted=investigate(planner,"DELIVERY",line);
             assertThat(omitted.get("status").asString()).isEqualTo("INVALID_MODEL");
+            assertThat(productionSnapshot()).isEqualTo(beforeFailure);
             assertThat(omitted.get("usageState").asString()).isEqualTo("MEASURED");
         } finally {
             model.response=ModelFixture::complete;
@@ -235,10 +241,12 @@ class ProductionIntegrationTest {
         }
         model.response=input->Map.of("status","TIMEOUT");
         try {
+            var beforeFailure=productionSnapshot();
             var timedOut=investigate(inspector,"QUALITY",id(held));
             assertThat(timedOut.get("status").asString()).isEqualTo("TIMEOUT");
             assertThat(timedOut.get("usageState").asString()).isEqualTo("UNKNOWN");
             assertThat(timedOut.get("usage").isNull()).isTrue();
+            assertThat(productionSnapshot()).isEqualTo(beforeFailure);
         } finally {
             model.response=ModelFixture::complete;
         }
@@ -400,6 +408,7 @@ class ProductionIntegrationTest {
         approveFinished(run,false);
         String rework=createRework(original);
         command(planner,"/executions/"+rework+"/cancel",Map.of("version",1));
+        assertFailure(planner.get(factory+"/production-steps/"+id(step(rework,0))+"/candidates"),409,"EXECUTION_NOT_OPEN");
         String retry=createRework(original);
         var restored=OffsetDateTime.parse(find(details(maintainer,"/maintenance/"+task+"/downtime"),"id",actualDuringStep).get("end").asString());
         book(step(retry,0),cutter,restored.plus(1,ChronoUnit.MILLIS),12);

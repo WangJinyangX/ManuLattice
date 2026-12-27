@@ -16,9 +16,11 @@ import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -173,20 +175,23 @@ class InvestigationEvidence {
         UUID bom=id(line,"bomId");
         if(closed||bom==null) return;
         long unallocated=Long.parseLong((String)line.get("unallocated"));
-        if(unallocated>0) needs(bundle,path,bom,orders.demand(factory,bom,unallocated,null),"未分配生产额度对应的");
-        if(work==null) return;
-        var executions=jdbc.queryForList("""
+        var demand=new ArrayList<Map<String,Object>>();
+        if(unallocated>0) demand.addAll(orders.demand(factory,bom,unallocated,null));
+        List<Map<String,Object>> executions=work==null?List.of():jdbc.queryForList("""
                 SELECT id,number,version,target,state,rework_lot_id FROM execution_batch
                 WHERE factory_id=? AND work_order_id=? AND state IN ('PLANNED','RUNNING') ORDER BY number,id LIMIT 31
                 """,factory,work);
         if(executions.size()>30) bundle.truncated=true;
-        for(var execution:executions.stream().limit(30).toList()) {
-            UUID run=id(execution,"id");
-            long target=number(execution,"target");
-            String executionPath="/trace/execution/"+run;
+        var visible=executions.stream().limit(30).toList();
+        for(var execution:visible) {
             if(execution.get("rework_lot_id")==null) {
-                needs(bundle,executionPath,bom,orders.demand(factory,bom,target,run),execution.get("number").toString());
+                demand.addAll(orders.demand(factory,bom,number(execution,"target"),id(execution,"id")));
             }
+        }
+        needs(bundle,path,bom,demand,executions.size()>30?"已核查部分的":"本订单行的");
+        for(var execution:visible) {
+            UUID run=id(execution,"id");
+            String executionPath="/trace/execution/"+run;
             var bookings=jdbc.queryForList("""
                     SELECT s.id,s.version,s.position,s.state,b.id AS booking_id,b.starts_at,b.ends_at,device.code,
                         stop.id AS downtime_id,stop.version AS downtime_version,stop.kind
@@ -217,11 +222,18 @@ class InvestigationEvidence {
     }
 
     private void needs(Bundle bundle,String path,UUID bom,List<Map<String,Object>> parts,String context) {
-        for(var part:parts) {
-            UUID material=id(part,"materialId");
-            String figure=(String)part.get("shortage");
-            String text="%s原料 %s：缺料 %s %s，放行可用 %s %s，未收采购 %s %s。"
-                    .formatted(context,part.get("code"),figure,part.get("unit"),part.get("available"),part.get("unit"),part.get("inbound"),part.get("unit"));
+        // Reservations and consumption belong to one run, but available stock is shared by the whole line.
+        var grouped=parts.stream().collect(Collectors.groupingBy(
+                row->id(row,"materialId"),LinkedHashMap::new,Collectors.toList()));
+        for(var entry:grouped.entrySet()) {
+            UUID material=entry.getKey();
+            var part=entry.getValue().getFirst();
+            var need=entry.getValue().stream().map(row->new BigInteger((String)row.get("remaining")))
+                    .reduce(BigInteger.ZERO,BigInteger::add);
+            String figure=need.subtract(new BigInteger((String)part.get("available"))).max(BigInteger.ZERO).toString();
+            String text="%s原料 %s：未分配额度和在途生产扣除消耗、线边可用量和预留后尚需 %s %s，放行可用 %s %s，缺料 %s %s，未收采购 %s %s。"
+                    .formatted(context,part.get("code"),need,part.get("unit"),part.get("available"),part.get("unit"),
+                            figure,part.get("unit"),part.get("inbound"),part.get("unit"));
             var source=bundle.add("material-"+material+"-"+context,bom.toString(),text,path);
             if(!"0".equals(figure)) bundle.fact("shortage-"+material+"-"+context,text,source);
         }
@@ -242,7 +254,7 @@ class InvestigationEvidence {
             }
         }
         return totals.isEmpty()?"0":totals.entrySet().stream().map(entry->entry.getValue()+" "+entry.getKey())
-                .collect(java.util.stream.Collectors.joining("、"));
+                .collect(Collectors.joining("、"));
     }
 
     private final class Bundle {

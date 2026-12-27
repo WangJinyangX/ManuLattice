@@ -147,6 +147,7 @@ watch(()=>props.confirmedRecovery,recovery=>{
         <p v-if="line.workId && line.pending!=='0'">放行可用 {{ line.available }} · 成品待终检 {{ line.awaiting }} · 成品隔离 {{ line.isolated }}</p>
         <p v-if="line.bomId">冻结 BOM 第 {{ line.bomRevision }} 版 · 未分配生产额度 {{ line.unallocated }}</p>
         <div v-if="line.demand?.length" class="table-scroll" tabindex="0" aria-label="物料需求">
+          <p>下表只计算未分配额度的需求。交期调查还计入未完工执行批的剩余需求，共享库存只扣减一次。</p>
           <table><thead><tr><th>物料</th><th>需求</th><th>可用</th><th>缺料</th><th>未结采购</th></tr></thead>
             <tbody><tr v-for="part in line.demand" :key="part.code"><th scope="row">{{ part.code }}</th><td>{{ part.required }} {{ part.unit }}</td>
               <td>{{ part.available }}</td><td>{{ part.shortage }}</td><td>{{ part.inbound }}</td></tr></tbody></table>
