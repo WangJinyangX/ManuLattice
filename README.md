@@ -4,7 +4,7 @@
 
 ManuLattice 面向多工厂离散制造，把同一张客户订单从采购、备料、生产、质量检验到分批交付串联起来。计划员可以追查交期及缺料风险；质检员可以从实际发货反查原料批次、工序和设备，并定位需要隔离或召回的影响范围。
 
-**当前正式版：[v0.4.2](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2)** · [Packages](https://github.com/WangJinyangX/ManuLattice/packages) · [发布验收](docs/release-acceptance.md#v042)
+**正式发行：[最新版本](https://github.com/WangJinyangX/ManuLattice/releases/latest)** · [Packages](https://github.com/WangJinyangX/ManuLattice/packages) · [发布验收](docs/release-acceptance.md)
 
 [快速开始](#运行发布版) · [核心功能](#核心功能) · [真实界面](#运行截图) · [架构](#架构与使用范围) · [调查助手](#只读调查助手) · [第一次体验](#合成订单样板)
 
@@ -73,12 +73,12 @@ Java 服务拥有业务状态与事务：校验工厂和角色权限、库存、
 
 ## 运行发布版
 
-本机体验无需模型密钥。准备 Git、Docker 和 Compose v2，使用与 v0.4.2 发行记录一致的 Linux amd64 镜像和配置。API/Web/可选 Agent 公开分发，数据库由同版固定源码配方单独构建，不存在另一个项目发布的数据库镜像。
+本机体验无需模型密钥。准备 Git、Docker 和 Compose v2，使用与 v0.4.3 发行记录一致的 Linux amd64 镜像和配置。API/Web/可选 Agent 公开分发，数据库由同版固定源码配方单独构建，不存在另一个项目发布的数据库镜像。
 
-1. 获取固定正式版源码（也可以在 [Release](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 下载同版源码归档并核验 SHA-256）。
+1. 获取固定正式版源码（也可以在 [Release](https://github.com/WangJinyangX/ManuLattice/releases/latest) 下载同版源码归档并核验 SHA-256）。
 
    ```sh
-   git clone --branch v0.4.2 https://github.com/WangJinyangX/ManuLattice.git
+   git clone --branch v0.4.3 https://github.com/WangJinyangX/ManuLattice.git
    cd ManuLattice
    ```
 
@@ -115,14 +115,12 @@ flowchart LR
 
 ## 发布验收
 
-| v0.4.2 实际验证范围 | 结果 |
-| --- | --- |
-| 正式制品 | 三张公开镜像匿名拉取与候选镜像身份核验；三项正式附件（项目源码、第三方对应源码和许可、校验清单）全量匿名下载和校验 |
-| 实际业务 | 完整合成浏览器流程 3/3；真实 `gpt-5.4-mini-2026-03-17` 代表性调查 2/2（交期及质量） |
-| 全新安装 | 无 Git 元数据的正式源码归档、固定数据库构建、空库启动及首次/重复引导，浏览器检查 6/6 |
-| 旧环境升级和恢复 | 隔离物理、逻辑恢复及非生产日常升级；62 张表及共 69 项数据聚合保持一致，清理后实际启停复验通过 |
+[正式发行记录](https://github.com/WangJinyangX/ManuLattice/releases/latest)提供源码、第三方许可与对应源码、校验清单及镜像摘要。安装时核对标签与本页示例一致。尚未发布的提交请按[源码启动](docs/deployment.md#源码启动)运行。
 
-验收分别记录真实、合成与未执行场景；上述两次真实模型代表调查不是重新运行历史 102 次模型对照。公开发行基于固定源码提交和原实际安全检查，不承诺此后发现的风险始终为零。
+- **部署核验**。检查三张应用镜像的摘要，并使用同版 PostgreSQL 配方在空卷完成初始化。已有实例先在独立卷验证恢复，再核对工厂、库存与交付记录。
+- **业务核验**。使用合成订单核对跨批缺料、批次放行、分批交付和反向追溯。调查助手单独验证事实引用、无增益和失败后的业务数据一致性。
+
+[历版验收记录](docs/release-acceptance.md)区分合成流程、真实模型调用与未验证场景。
 
 目前仅验证 Linux amd64 容器和本机合成/非生产流程；真实工厂现场设备、ERP 对接、生产容量、ARM64 原生和 Windows 容器需独立验收。详见[版本验收记录](docs/release-acceptance.md)。
 

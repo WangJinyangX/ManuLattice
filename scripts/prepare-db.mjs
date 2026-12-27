@@ -104,14 +104,19 @@ export function requireDatabase(ref, expectedId) {
   return receipt
 }
 
-export function prepareDatabase(ref = databaseReference()) {
+export function currentDatabaseArchive(db, now) {
+  return db?.Version === 2 && db.DownloadedAt === '0001-01-01T00:00:00Z'
+    && Date.parse(db.UpdatedAt) <= now && now < Date.parse(db.NextUpdate)
+}
+
+export function prepareDatabase(ref = databaseReference(), onReserved) {
   const directory = receiptDirectory(ref)
   mkdirSync(dirname(directory), { recursive: true })
   assert.ok(!existsSync(directory), 'Use a fresh database acceptance tag; retain earlier evidence')
-  const check = spawnSync('docker', ['image', 'inspect', ref], { cwd: root, stdio: 'ignore' })
-  if (check.error) throw check.error
-  assert.notEqual(check.status, 0, 'Do not overwrite an existing local database image tag')
+  const tags = docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], true).split(/\r?\n/)
+  assert.ok(!tags.includes(ref), 'Do not overwrite an existing local database image tag')
   mkdirSync(directory)
+  onReserved?.(directory)
   writeFileSync(join(directory, 'attempt.json'), JSON.stringify({ image: ref, recipeInputs: databaseRecipeInputs(), promotionAllowed: false }, null, 2), { flag: 'wx' })
   try {
     docker(['build', '--platform', 'linux/amd64', '--tag', ref, recipe])
@@ -119,12 +124,18 @@ export function prepareDatabase(ref = databaseReference()) {
     const scannerPresent = spawnSync('docker', ['image', 'inspect', scanner], { cwd: root, stdio: 'ignore' })
     if (scannerPresent.error) throw scannerPresent.error
     if (scannerPresent.status !== 0) docker(['pull', scanner])
-    const cache = join(directory, 'trivy-cache')
-    mkdirSync(cache)
+    const cache = join(root, '.local', 'trivy-cache')
+    mkdirSync(cache, { recursive: true })
+    // The official OCI archive has no local download timestamp. Only use a
+    // manually populated database during its upstream update window.
+    const metadata = join(cache, 'db', 'metadata.json')
+    const db = existsSync(metadata) && JSON.parse(readFileSync(metadata, 'utf8'))
+    const currentArchive = currentDatabaseArchive(db, Date.now()) && existsSync(join(cache, 'db', 'trivy.db'))
     docker(['run', '--rm', '--pull', 'never', '-v', '/var/run/docker.sock:/var/run/docker.sock',
       '--mount', `type=bind,source=${cache},target=/root/.cache/trivy`,
       '--mount', `type=bind,source=${directory},target=/reports`, scanner,
-      'image', '--image-src', 'docker', '--no-progress', '--scanners', 'vuln,secret', '--exit-code', '1',
+      'image', ...(currentArchive ? ['--skip-db-update'] : []),
+      '--image-src', 'docker', '--no-progress', '--scanners', 'vuln,secret', '--exit-code', '1',
       '--format', 'json', '-o', '/reports/scan.json', ref])
     const reportPath = join(directory, 'scan.json')
     const summary = validateDatabaseScanReport(JSON.parse(readFileSync(reportPath, 'utf8')), ref, identity)

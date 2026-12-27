@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateDatabaseScanReport } from './prepare-db.mjs'
+import { currentDatabaseArchive, validateDatabaseScanReport } from './prepare-db.mjs'
+
+test('only reuse a manually fetched v2 DB inside the published update interval', () => {
+  const db = { Version: 2, DownloadedAt: '0001-01-01T00:00:00Z',
+    UpdatedAt: '2026-12-27T01:00:00Z', NextUpdate: '2026-12-28T01:00:00Z' }
+  const start = Date.parse(db.UpdatedAt)
+  assert.equal(currentDatabaseArchive(db, start), true)
+  assert.equal(currentDatabaseArchive(db, start - 1), false)
+  assert.equal(currentDatabaseArchive(db, Date.parse(db.NextUpdate)), false)
+  assert.equal(currentDatabaseArchive(null, start), false)
+  assert.equal(currentDatabaseArchive({ ...db, Version: 1 }, start), false)
+  assert.equal(currentDatabaseArchive({ ...db, DownloadedAt: db.UpdatedAt }, start), false)
+})
 
 const ref = 'manulattice-db:fixture'
 const identity = { imageId: `sha256:${'a'.repeat(64)}`, orderedDiffIds: [`sha256:${'b'.repeat(64)}`] }

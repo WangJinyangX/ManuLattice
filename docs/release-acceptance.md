@@ -2,6 +2,10 @@
 
 这里按正式发行记录实际制品、适用 CI、合成业务、真实模型及原数据恢复的证据。历史版本的结论按原实际范围保留，不把后续结果倒填旧发行。
 
+## v0.4.3
+
+本版调整跨生产批次缺料计算、取消后的排程和调查验证。以[最新正式发行](https://github.com/WangJinyangX/ManuLattice/releases/latest)所列版本、提交、校验清单和实际验收结果为准。若发行标签尚未更新到本版，请使用对应旧标签的部署说明。
+
 ## v0.4.2
 
 [v0.4.2](https://github.com/WangJinyangX/ManuLattice/releases/tag/v0.4.2) 固定[应用源码](https://github.com/WangJinyangX/ManuLattice/tree/62f22679489edef7c428bca9796433170d938bc0)，完成工程目录、模块职责与交付入口调整。[源码 CI](https://github.com/WangJinyangX/ManuLattice/actions/runs/51516575828) 与原候选检查通过；三张应用镜像由[受控推广](https://github.com/WangJinyangX/ManuLattice/actions/runs/51528918128) 发布同一已验候选，不重建发布制品。本版 PostgreSQL 18.7 由固定本地配方构建，以非 root 用户运行，原数据格式与 V6 迁移兼容；未发布第四张数据库镜像。

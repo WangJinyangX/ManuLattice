@@ -43,6 +43,9 @@ INPUTS = (
     "backend/Dockerfile", "backend/.dockerignore", "backend/pom.xml", "backend/.mvn/wrapper/maven-wrapper.properties",
     "web/Dockerfile", "web/.dockerignore", "web/package.json", "web/package-lock.json",
     "agent/Dockerfile", "agent/.dockerignore", "agent/requirements.txt", "LICENSE", "THIRD_PARTY.md",
+    "deploy/postgres/db-init.sh", "deploy/postgres/db-roles.sql",
+    "deploy/compose/compose.images.yaml", "deploy/compose/compose.agent.fixture.yaml",
+    "scripts/verify-source.mjs", "scripts/verification-resources.mjs", "agent/tests/model_server.py",
     "scripts/prepare-db.mjs", "scripts/prepare-db.test.mjs",
     "scripts/report-image-identity.mjs", "scripts/report-image-identity.test.mjs",
 ) + tuple("deploy/docker/postgres/" + name for name in DB_RECIPE_FILES)

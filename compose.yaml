@@ -31,8 +31,8 @@ services:
     <<: *db-runtime
     entrypoint: ["/bin/sh", "/provision/db-init.sh"]
     volumes:
-      - ./ops/db-init.sh:/provision/db-init.sh:ro
-      - ./ops/db-roles.sql:/provision/db-roles.sql:ro
+      - ./deploy/postgres/db-init.sh:/provision/db-init.sh:ro
+      - ./deploy/postgres/db-roles.sql:/provision/db-roles.sql:ro
     secrets:
       - db_ops
       - db_migrate
