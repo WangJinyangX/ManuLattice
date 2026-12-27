@@ -92,8 +92,27 @@ test('从接单和备料到 60 加 40 发货，按第二批发货反查实际来
     console.log(scenario+' '+process.env.MANULATTICE_E2E_AGENT+' '+JSON.stringify({
       investigationId:result.investigationId,model:result.model,usageState:result.usageState,
       inputTokens:result.usage?.inputTokens,outputTokens:result.usage?.outputTokens,milliseconds:Date.now()-started,
+      cachedInputTokens:result.usage?.cachedInputTokens,cost:result.usage?.estimate?.amount,
+      currency:result.usage?.estimate?.tariff.currency,estimateKind:result.usage?.estimate?.kind,
+      questions:result.questions.length,suggestions:result.suggestions.length,
     }))
-    for (const reference of await page.getByRole('link',{name:'查看授权业务记录'}).all()) {
+    expect(result.facts.length).toBeGreaterThan(0)
+    const sources=new Map<string,string>(result.sources.map((source:{sourceId:string,path:string})=>[source.sourceId,source.path]))
+    for (const fact of result.facts) {
+      expect(fact.sourceIds.length).toBeGreaterThan(0)
+      for (const id of fact.sourceIds) expect(sources.has(id)).toBe(true)
+    }
+    for (const note of [...result.questions,...result.suggestions]) {
+      expect(note.references.length).toBeGreaterThan(0)
+      for (const ref of note.references) expect(sources.has(ref.sourceId)).toBe(true)
+    }
+    for (const path of new Set(sources.values())) {
+      const cited=await page.request.get('/api/v1/factories/'+factoryId+path)
+      expect(cited.status(),path).toBe(200)
+    }
+    const links=page.getByRole('link',{name:'查看授权业务记录'})
+    await expect(links.first()).toBeVisible()
+    for (const reference of await links.all()) {
       const address=await reference.getAttribute('href')
       expect((await page.request.get(address!)).status()).toBe(200)
     }

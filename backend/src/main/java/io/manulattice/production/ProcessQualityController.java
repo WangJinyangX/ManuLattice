@@ -197,8 +197,8 @@ public class ProcessQualityController {
                         SELECT b.device_id FROM device_booking b JOIN execution_step s ON (b.factory_id,b.step_id)=(s.factory_id,s.id)
                           WHERE s.factory_id=? AND s.execution_id=? AND b.active
                         UNION SELECT actual_device_id FROM execution_step WHERE factory_id=? AND execution_id=? AND state='RUNNING'
-                    ) affected ORDER BY device_id
-                    """,UUID.class,factory,execution,factory,execution).forEach(device->devices.lock(factory,device));
+                    ) affected
+                    """,UUID.class,factory,execution,factory,execution).stream().sorted().forEach(device->devices.lock(factory,device));
             jdbc.update("""
                     UPDATE device_booking b SET active=false FROM execution_step s
                     WHERE (b.factory_id,b.step_id)=(s.factory_id,s.id) AND s.factory_id=? AND s.execution_id=? AND b.active

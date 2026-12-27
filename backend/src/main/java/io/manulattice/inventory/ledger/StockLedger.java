@@ -1,4 +1,4 @@
-package io.manulattice.inventory;
+package io.manulattice.inventory.ledger;
 
 import static io.manulattice.operations.BusinessData.*;
 

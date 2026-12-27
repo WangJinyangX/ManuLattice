@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.manulattice.ManuLattice;
 import io.manulattice.http.ApiException;
-import io.manulattice.inventory.StockLedger;
+import io.manulattice.inventory.ledger.StockLedger;
 import io.manulattice.operations.BusinessCommands;
 import java.net.CookieManager;
 import java.net.URI;
@@ -108,10 +108,16 @@ class IdentityIntegrationTest {
 
         var spring = new SpringApplication(ManuLattice.class);
         var configuration=new java.util.HashMap<>(extraConfiguration);
-        configuration.put("DB_URL",jdbcUrl());
+        configuration.put("spring.datasource.url",jdbcUrl());
+        configuration.put("spring.datasource.username","manulattice_app");
+        configuration.putIfAbsent("agent.enabled",false);
         configuration.put("spring.datasource.password",APPLICATION);
-        spring.setDefaultProperties(configuration);
+        spring.addInitializers(context -> context.getEnvironment().getPropertySources().addFirst(
+                new org.springframework.core.env.MapPropertySource("integration-fixture",configuration)));
         app = (ServletWebServerApplicationContext) spring.run("--server.address=127.0.0.1", "--server.port=0");
+        var connected=app.getBean(JdbcTemplate.class);
+        assertThat(connected.queryForObject("SELECT current_user",String.class)).isEqualTo("manulattice_app");
+        assertThat(connected.queryForList("SELECT id::text FROM factory",String.class)).containsExactlyInAnyOrder(east,west);
         baseUrl = "http://127.0.0.1:" + app.getWebServer().getPort();
     }
 
@@ -123,9 +129,29 @@ class IdentityIntegrationTest {
         database.stop();
     }
 
+    static Map<String,List<String>> productionSnapshot() {
+        var state=new java.util.LinkedHashMap<String,List<String>>();
+        for(String table:List.of("sales_line","execution_batch","stock_balance","stock_movement","stock_lot","shipment","incoming_inspection")) {
+            state.put(table,runtimeDb.queryForList("SELECT row_to_json(t)::text FROM "+table+" t ORDER BY 1",String.class));
+        }
+        return state;
+    }
+
+    @Test
+    void failedBootstrapRollsBackFactoryAndAccount() {
+        var tx = new TransactionTemplate(new JdbcTransactionManager(migrationDb.getDataSource()));
+        tx.executeWithoutResult(status -> {
+            InstallationCommand.bootstrap(migrationDb,"rollback","回滚厂","Asia/Shanghai","rollback-admin",ADMIN_PASSWORD);
+            assertThat(factoryId("rollback")).isNotBlank();
+            status.setRollbackOnly();
+        });
+        assertThat(migrationDb.queryForObject("SELECT count(*) FROM factory WHERE code='rollback'",Long.class)).isZero();
+        assertThat(migrationDb.queryForObject("SELECT count(*) FROM account WHERE username='rollback-admin'",Long.class)).isZero();
+    }
+
     @Test
     void installationIsIdempotentAndRuntimeRoleCannotEditHistoryOrSchema() {
-        var transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource("manulattice_migrate", MIGRATION)));
+        var transaction = new TransactionTemplate(new JdbcTransactionManager(migrationDb.getDataSource()));
         transaction.executeWithoutResult(status -> {
             assertThat(InstallationCommand.bootstrap(migrationDb, "east", "东厂", "Asia/Shanghai",
                     "east-admin", "changed-fixture-41fca")).isEqualTo("Already initialized: east");
@@ -457,7 +483,7 @@ class IdentityIntegrationTest {
     }
 
     static String bootstrapFixture(String code, String name, String zone, String username) {
-        var tx = new TransactionTemplate(new JdbcTransactionManager(dataSource("manulattice_migrate", MIGRATION)));
+        var tx = new TransactionTemplate(new JdbcTransactionManager(migrationDb.getDataSource()));
         tx.executeWithoutResult(status -> InstallationCommand.bootstrap(migrationDb,code,name,zone,username,ADMIN_PASSWORD));
         return factoryId(code);
     }
