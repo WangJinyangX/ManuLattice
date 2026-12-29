@@ -176,4 +176,9 @@ test('prior live journal rejects unresolved, rejected, duplicated or wrong model
   assert.throws(()=>validateSettledLiveJournal(actual,events.slice(0,-1)))
   assert.throws(()=>validateSettledLiveJournal(actual,events.with(1,{...events[1],model:'wrong'})))
   assert.throws(()=>validateSettledLiveJournal(actual,events.with(1,{...events[1],usageState:'UNKNOWN'})))
+  const duplicate=actual.with(1,{...actual[1],result:{...actual[1].result,investigationId:actual[0].result.investigationId}})
+  assert.throws(()=>validateSettledLiveJournal(duplicate,events.with(4,{...events[4],investigationId:duplicate[1].result.investigationId})),/duplicate/)
+  const missing=actual.with(0,{...actual[0],result:{...actual[0].result,investigationId:''}})
+  assert.throws(()=>validateSettledLiveJournal(missing,events.with(1,{...events[1],investigationId:''})),/Missing/)
+
 })

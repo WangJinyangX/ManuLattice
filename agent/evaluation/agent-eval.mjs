@@ -322,6 +322,7 @@ export function validateSettledLiveJournal(rows, events) {
   }
   assert.equal(attempts.size,live.length)
   const seen=new Set()
+  const investigations=new Set()
   for (const [start,reply,observed] of attempts.values()) {
     assert.deepEqual([start?.event,reply?.event,observed?.event],['STARTED','APPLICATION_REPLIED','OBSERVED'])
     const key=identity(start);const row=byIdentity.get(key)
@@ -330,6 +331,9 @@ export function validateSettledLiveJournal(rows, events) {
     assert.equal(row.status,200);assert.equal(row.result.status,'COMPLETED');assert.equal(row.failures.length,0)
     assert.equal(reply.status,200);assert.equal(reply.applicationStatus,'COMPLETED')
     assert.equal(reply.model,row.profile);assert.equal(reply.investigationId,row.result.investigationId)
+    assert.ok(typeof reply.investigationId==='string' && reply.investigationId.trim() && !investigations.has(reply.investigationId),
+      'Missing or duplicate previous actual investigation identity')
+    investigations.add(reply.investigationId)
     assert.equal(reply.usageState,'MEASURED');assert.equal(reply.usageState,row.result.usageState);assert.deepEqual(reply.usage,row.result.usage)
     assert.equal(observed.reviewId,row.reviewId);assert.equal(observed.assertionsPassed,true)
   }
