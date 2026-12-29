@@ -27,6 +27,10 @@ def collect(root, source, version):
     npm_lock=(h/'web-source-package-lock.json').read_bytes()
     if note('scan/maven-toolchain-lock.json')!=index.get('mavenToolchainLockSha256'):raise ValueError('Missing exact Maven tool lock')
     maven_lock=(h/'maven-toolchain-lock.json').read_bytes()
+    if note('scan/api-maven-materials.tsv')!=index.get('apiMavenMaterialLockSHA256'):raise ValueError('Missing exact API Maven archive lock')
+    if note('scan/api-maven-source-pom.xml')!=index.get('apiMavenSourcePomSHA256'):raise ValueError('Missing exact source Maven POM')
+    maven_material_lock=(h/'api-maven-materials.tsv').read_bytes()
+    maven_source_pom=(h/'api-maven-source-pom.xml').read_bytes()
     if note('scan/agent-wheel-lock.json')!=index.get('pythonWheelLockSha256'):raise ValueError('Missing exact Agent wheel source lock')
     python_lock=(h/'agent-wheel-lock.json').read_bytes()
     import verify_stage_copies as copies
@@ -34,6 +38,13 @@ def collect(root, source, version):
     matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('web/package-lock.json','web-frontend-build','/build/package-lock.json')]
     if len(matching)!=1 or any(matching[0].get(k)!=v for k,v in copies.summary(lock_inventory,lock_inventory).items()):
         raise ValueError('Frontend physical lock not bound to actual build COPY')
+    for original,source_name,target_stage,target in (
+        (maven_material_lock,'backend/docker/maven-materials.tsv','api-build','/build/maven-materials.tsv'),
+        (maven_source_pom,'backend/pom.xml','api-toolchain','/build/pom.xml')):
+        observed={'.':('file',len(original),hashlib.sha256(original).hexdigest())}
+        found=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==(source_name,target_stage,target)]
+        if len(found)!=1 or any(found[0].get(k)!=v for k,v in copies.summary(observed,observed).items()):
+            raise ValueError('Original Maven material input not bound to actual COPY')
     wheel_inventory={'.':('file',len(python_lock),hashlib.sha256(python_lock).hexdigest())}
     wheel_matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('agent/requirements-wheels.json','agent-build','/opt/agent/requirements-wheels.json')]
     if len(wheel_matching)!=1 or any(wheel_matching[0].get(k)!=v for k,v in copies.summary(wheel_inventory,wheel_inventory).items()):
@@ -60,6 +71,13 @@ def collect(root, source, version):
         if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','platformEngineId','orderedDiffIds','platform','buildOutputDigest','configDigest'))):
             raise ValueError('Scan target differs from built target')
         if name=='api-build':
+            import maven_transport_evidence as maven_transport
+            entry=result['mavenMaterials']
+            raw_rel='scan/api-build.maven-transport.tsv';observed_rel='scan/api-build.maven-transport-physical.json'
+            if note(raw_rel)!=entry['receiptSha256'] or note(observed_rel)!=entry['inventorySha256']:
+                raise ValueError('Original Maven archive transport evidence changed')
+            reopened=maven_transport.proof(maven_material_lock,maven_source_pom,(root/raw_rel).read_bytes(),json.loads((root/observed_rel).read_bytes()))
+            if any(entry.get(k)!=v for k,v in reopened.items()):raise ValueError('Reopened actual Maven archive transport differs')
             import maven_input_evidence as maven
             extra=result['resolvedMavenInputs']
             for artifact,field in [('api-build.poms.json','inventorySha256'),('api-build.pom-inputs.cdx.json','inputSha256'),('api-build.pom-inputs.trivy.json','reportSha256')]:

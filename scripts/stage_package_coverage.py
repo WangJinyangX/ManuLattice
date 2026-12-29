@@ -202,7 +202,7 @@ import acceptance_helpers as helpers
 import python_wheel_evidence as python_wheels
 
 
-def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None,python_rows=None,npm_materials=None):
+def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None,python_rows=None,npm_materials=None,maven_materials=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
@@ -278,7 +278,23 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
             python_wheels.proof((root/'agent/requirements-wheels.json').read_bytes(),python_rows,name)
             expected.update(python_wheels.expected_coordinates(python_rows))
         elif name=='api-build':
+            import maven_transport_evidence as maven_transport
+            if maven_materials is None:raise ValueError('Require original Maven archive transport evidence')
+            wanted=maven_transport.plan((root/'backend/docker/maven-materials.tsv').read_bytes(),(root/'backend/pom.xml').read_bytes())
+            maven_materials.update(rows={},receipt=None)
+            def material_receipt(parts,tar,item):
+                if parts or maven_materials['receipt'] is not None:raise ValueError('Unexpected original Maven material receipt shape')
+                maven_materials['receipt']=small(tar,item)
+            files(cid,'/build/maven-materials.receipt.tsv',material_receipt)
+            if maven_materials['receipt'] is None:raise ValueError('Missing original Maven transport receipt')
             def visit(parts,tar,item):
+                path='/'.join(parts)
+                if path in wanted:
+                    if path in maven_materials['rows']:raise ValueError('Duplicate physical Maven transport artifact')
+                    h1=hashlib.sha1();h256=hashlib.sha256()
+                    with tar.extractfile(item) as stream:
+                        for block in iter(lambda:stream.read(1024*1024),b''):h1.update(block);h256.update(block)
+                    maven_materials['rows'][path]={'bytes':item.size,'sha1':h1.hexdigest(),'sha256':h256.hexdigest()}
                 if maven_poms is not None and parts and parts[-1].endswith('.pom'):
                     from maven_input_evidence import observe
                     with tar.extractfile(item) as stream:observe(parts,stream,maven_poms)
@@ -288,6 +304,7 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
                     if fn==stem+'.jar' or fn.startswith(stem+'-'):record('maven','.'.join(parts[:-3])+':'+artifact,version)
                     else:raise ValueError('Unmapped Maven JAR in actual repository: '+fn)
             files(cid,'/root/.m2/repository',visit)
+            maven_transport.proof((root/'backend/docker/maven-materials.tsv').read_bytes(),(root/'backend/pom.xml').read_bytes(),maven_materials['receipt'],maven_materials['rows'])
             required={'org.apache.maven.plugins:maven-compiler-plugin','org.springframework.boot:spring-boot-maven-plugin'}
             if not required<={x[1] for x in expected}:raise ValueError('Maven compiler or packaging plugins missing')
         elif name=='api-final':

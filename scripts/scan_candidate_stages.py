@@ -21,6 +21,7 @@ import stage_package_coverage as coverage
 import python_wheel_evidence as python_wheels
 import maven_input_evidence as maven
 import npm_transport_evidence as npm_transport
+import maven_transport_evidence as maven_transport
 
 SCANNER="aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 
@@ -107,6 +108,10 @@ def main():
     (gate/"web-source-package-lock.json").write_bytes(npm_lock)
     maven_lock=(root/"scripts/maven_distribution_lock.json").read_bytes()
     (gate/"maven-toolchain-lock.json").write_bytes(maven_lock)
+    maven_material_lock=(root/"backend/docker/maven-materials.tsv").read_bytes()
+    maven_source_pom=(root/"backend/pom.xml").read_bytes()
+    (gate/"api-maven-materials.tsv").write_bytes(maven_material_lock)
+    (gate/"api-maven-source-pom.xml").write_bytes(maven_source_pom)
     python_lock=(root/"agent/requirements-wheels.json").read_bytes()
     (gate/"agent-wheel-lock.json").write_bytes(python_lock)
     cache=root/".local/trivy-cache";cache.mkdir(parents=True,exist_ok=True)
@@ -124,7 +129,7 @@ def main():
         if not raw.is_file() or not current_database(load(meta),version,datetime.now(timezone.utc)):
             raise ValueError("Missing or stale original "+key)
         dbs[key]={"metadata":load(meta),"file":filename,"sha256":sha(raw)}
-    info={"scanner":SCANNER,"copyReceiptSha256":sha(gate/"copied-inputs.json"),"webNpmLockSha256":sha(gate/"web-source-package-lock.json"),"mavenToolchainLockSha256":sha(gate/"maven-toolchain-lock.json"),"pythonWheelLockSha256":sha(gate/"agent-wheel-lock.json"),"databases":dbs,"source":os.environ["GITHUB_SHA"],"version":os.environ["RELEASE_VERSION"],"targets":{}}
+    info={"scanner":SCANNER,"copyReceiptSha256":sha(gate/"copied-inputs.json"),"webNpmLockSha256":sha(gate/"web-source-package-lock.json"),"mavenToolchainLockSha256":sha(gate/"maven-toolchain-lock.json"),"pythonWheelLockSha256":sha(gate/"agent-wheel-lock.json"),"apiMavenMaterialLockSHA256":sha(gate/"api-maven-materials.tsv"),"apiMavenSourcePomSHA256":sha(gate/"api-maven-source-pom.xml"),"databases":dbs,"source":os.environ["GITHUB_SHA"],"version":os.environ["RELEASE_VERSION"],"targets":{}}
     build.write(gate/"started.json",info)
     total=0
     for name,(ref,ident) in targets.items():
@@ -133,8 +138,8 @@ def main():
         subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
         report=load(raw)
         counts=verify_report(report,ref,ident)
-        maven_poms={};npm_rows={};maven_tool_rows={};python_rows={};npm_materials=[]
-        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms,npm_rows=npm_rows,maven_tool_rows=maven_tool_rows,python_rows=python_rows,npm_materials=npm_materials)
+        maven_poms={};npm_rows={};maven_tool_rows={};python_rows={};npm_materials=[];maven_materials={}
+        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms,npm_rows=npm_rows,maven_tool_rows=maven_tool_rows,python_rows=python_rows,npm_materials=npm_materials,maven_materials=maven_materials)
         proof=coverage.check(report,packages)
         # Use the exact full image scan as the SPDX source, not another tag read or independent re-scan.
         subprocess.run([*cli,"convert","--format","spdx-json","-o","/reports/"+sbom.name,"/reports/"+raw.name],check=True)
@@ -163,6 +168,11 @@ def main():
             if 'pip' in python_scan or (name=='agent-final' and python_scan.intersection(python_wheels.TOOLS)):
                 raise ValueError("Retired pip or build-only wheels still active in derivative scan")
         if name=="api-build":
+            raw_material=gate/"api-build.maven-transport.tsv"
+            with raw_material.open("xb") as f:f.write(maven_materials["receipt"])
+            actual_material=gate/"api-build.maven-transport-physical.json"
+            build.write(actual_material,maven_materials["rows"])
+            entry["mavenMaterials"]=dict(maven_transport.proof(maven_material_lock,maven_source_pom,maven_materials["receipt"],maven_materials["rows"]),inventorySha256=sha(actual_material))
             original=gate/"api-build.poms.json";coords=gate/"api-build.pom-inputs.cdx.json";supp=gate/"api-build.pom-inputs.trivy.json"
             build.write(original,maven_poms);build.write(coords,maven.sbom(maven_poms))
             subprocess.run([*cli,"sbom","--scanners","vuln","--no-progress","--skip-db-update","--skip-java-db-update",

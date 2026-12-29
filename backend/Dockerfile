@@ -10,9 +10,13 @@ RUN sh ./mvnw -B -ntp -v
 # Only the packaged application and health probe enter the runtime image.
 FROM toolchain AS build
 COPY src/main src/main
-COPY docker/HttpHealthProbe.java ./
-RUN sh ./mvnw -B -ntp -DskipTests package \
-    && javac HttpHealthProbe.java
+COPY docker/HttpHealthProbe.java docker/maven-materials.sh docker/maven-materials.tsv ./
+# Only the checked exact public JAR set can be pre-seeded; no shared host Maven repo.
+RUN --mount=type=bind,source=.maven-materials,target=/maven-materials,readonly \
+    sh ./maven-materials.sh seed /build/maven-materials.tsv /build/pom.xml /maven-materials /root/.m2/repository /build/maven-materials.mode /build/maven-materials.receipt.tsv \
+    && sh ./mvnw -B -ntp -DskipTests package \
+    && javac HttpHealthProbe.java \
+    && sh ./maven-materials.sh verify /build/maven-materials.tsv /build/pom.xml /maven-materials /root/.m2/repository /build/maven-materials.mode /build/maven-materials.receipt.tsv
 
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
 RUN release="$(cut -d. -f1,2 /etc/alpine-release)" \

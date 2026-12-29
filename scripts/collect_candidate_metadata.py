@@ -41,6 +41,7 @@ INPUTS = (
     ".dockerignore", "compose.yaml", "deploy/compose/compose.source.yaml",
     "deploy/compose/compose.agent.yaml", "deploy/compose/compose.agent.source.yaml",
     "backend/Dockerfile", "backend/.dockerignore", "backend/pom.xml", "backend/.mvn/wrapper/maven-wrapper.properties",
+    "backend/docker/maven-materials.sh", "backend/docker/maven-materials.tsv", "backend/.maven-materials/.gitignore", "scripts/maven_transport_evidence.py",
     "web/Dockerfile", "web/.dockerignore", "web/package.json", "web/package-lock.json",
     "web/npm-materials.mjs", "web/.npm-materials/.gitignore", "scripts/npm_transport_evidence.py",
     "agent/Dockerfile", "agent/.dockerignore", "agent/requirements.txt", "agent/requirements.in", "agent/requirements-wheels.json",
