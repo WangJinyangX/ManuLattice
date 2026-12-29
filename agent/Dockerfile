@@ -4,8 +4,14 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --disable-pip-version-check --target /opt/requirements -r requirements.txt
 
 FROM python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
-RUN sed -i 's#https://dl-cdn.alpinelinux.org/#https://dl-3.alpinelinux.org/#g' /etc/apk/repositories \
-    && apk upgrade --no-cache && python -m pip uninstall --yes pip
+# Use the same release and signed official main/community indexes, independent of
+# the originating image's mirror naming convention (cdn vs dl-cdn).
+RUN release="$(cut -d. -f1,2 /etc/alpine-release)" \
+    && apk --repositories-file /dev/null \
+        --repository "https://dl-3.alpinelinux.org/alpine/v${release}/main" \
+        --repository "https://dl-3.alpinelinux.org/alpine/v${release}/community" \
+        upgrade --no-cache \
+    && python -m pip uninstall --yes pip
 WORKDIR /opt/agent
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/opt/requirements
 COPY --from=build /opt/requirements /opt/requirements
