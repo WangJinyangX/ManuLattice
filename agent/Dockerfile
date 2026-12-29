@@ -1,9 +1,9 @@
-FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e AS build
+FROM python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e AS build
 WORKDIR /opt/agent
 COPY requirements.txt .
 RUN pip install --no-cache-dir --disable-pip-version-check --target /opt/requirements -r requirements.txt
 
-FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+FROM python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
 RUN sed -i 's#https://dl-cdn.alpinelinux.org/#https://dl-3.alpinelinux.org/#g' /etc/apk/repositories \
     && apk upgrade --no-cache && python -m pip uninstall --yes pip
 WORKDIR /opt/agent

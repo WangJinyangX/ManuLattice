@@ -6,7 +6,7 @@
 
 本节对应主线检出。数据库运行时的角色初始化脚本在 `deploy/postgres/`，本地镜像配方在 `deploy/docker/postgres/`。
 
-后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.19.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
+后端使用 Java 21、Maven Wrapper、Spring Boot 4.1.3、Flyway 和 PostgreSQL 18.7 Alpine。CI 使用 Node.js 24.24.0。前端使用 Vue 3 和 TypeScript，依赖由 `web/package-lock.json` 固定。
 
 ```sh
 export MANULATTICE_DB_IMAGE="manulattice-db:maven-$(date +%s)"
