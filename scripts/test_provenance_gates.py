@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import acceptance_helpers as helpers
+import registry_image_evidence as registry
 import stage_package_coverage as coverage
 import seal_stage_reports as seal
 
@@ -29,6 +30,19 @@ class ProvenanceGatesTest(unittest.TestCase):
                 self.assertEqual(helpers.bind(name,'sha256:'+value,[digest])['configDigest'],'sha256:'+config)
             for value,refs in ((idx,[]),('0'*64,[digest]),(config,['other/registry@sha256:'+idx])):
                 with self.assertRaises(ValueError):helpers.bind(name,'sha256:'+value,refs)
+
+    def test_registry_index_platform_and_config_are_distinct_and_must_correspond(self):
+        top,plat,config,layer,diff=[('sha256:'+str(i)*64) for i in range(1,6)]
+        ref='repo@'+top
+        objs={ref:{'manifests':[{'digest':plat,'platform':{'os':'linux','architecture':'amd64'}}]},
+              'repo@'+plat:{'schemaVersion':2,'config':{'digest':config},'layers':[{'digest':layer}]}}
+        reg=registry.resolve(ref,objs.__getitem__)
+        actual={'imageId':top,'platformEngineId':plat,'orderedDiffIds':[diff]}
+        self.assertEqual(registry.link(actual,reg)['configDigest'],config)
+        with self.assertRaises(ValueError):registry.link(dict(actual,platformEngineId=top),reg)
+        with self.assertRaises(ValueError):registry.link(dict(actual,orderedDiffIds=[]),reg)
+        objs[ref]['manifests']*=2
+        with self.assertRaises(ValueError):registry.resolve(ref,objs.__getitem__)
 
     def test_only_package_roots_belong_to_installed_node_tree(self):
         for name in ('vite/package.json','@vue/shared/package.json','vite/node_modules/pkg/package.json'):

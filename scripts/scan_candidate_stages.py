@@ -15,6 +15,7 @@ import sys
 
 import build_candidate_stages as build
 import acceptance_helpers as helpers
+import registry_image_evidence as registry
 import verify_stage_copies as copies
 import stage_package_coverage as coverage
 
@@ -31,7 +32,7 @@ def verify_report(report,ref,identity):
     if report.get("SchemaVersion") != 2 or report.get("Trivy",{}).get("Version")!="0.77.0":
         raise ValueError("Unexpected scanner or report schema")
     if (report.get("ArtifactName")!=ref or report.get("ArtifactType")!="container_image"
-        or meta.get("ImageID") not in {identity["imageId"],identity.get("configDigest",identity["imageId"])}
+        or meta.get("ImageID") not in {identity["imageId"],identity.get("configDigest",identity["imageId"]),identity.get("platformEngineId",identity["imageId"])}
         or meta.get("DiffIDs")!=identity["orderedDiffIds"]):
         raise ValueError("Scan target does not match the build identity")
     results=report.get("Results",[])
@@ -63,6 +64,7 @@ def scan_targets(directories):
             if any(entry.get(k)!=v for k,v in target.items()):
                 raise ValueError("Changed stage recipe or ref")
             identity=build.image_identity(entry["ref"])
+            identity.update(build.verify_identity(load(d/"buildkit.json"),name,identity))
             if any(entry.get(k)!=v for k,v in identity.items()):
                 raise ValueError("Image tag changed after build")
             todo[name]=(entry["ref"],identity)
@@ -70,15 +72,17 @@ def scan_targets(directories):
             ref=entry["base"];key="base-"+ref.rsplit(":",1)[1]
             if key not in todo:
                 subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)
-                todo[key]=(ref,build.image_identity(ref))
+                todo[key]=(ref,registry.link(build.image_identity(ref),registry.resolve(ref)))
             layers=todo[key][1]["orderedDiffIds"]
             if identity["orderedDiffIds"][:len(layers)]!=layers:
                 raise ValueError("Exported stage does not inherit its declared platform base")
     for name in helpers.HELPERS:
         ref=helpers.ref(name)
         subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)
-        ident=build.image_identity(ref)
-        ident.update(helpers.verify(name,ref))
+        ident=registry.link(build.image_identity(ref),registry.resolve(ref))
+        known=helpers.verify(name,ref)
+        if any(ident[k]!=v for k,v in known.items() if k in ident):raise ValueError("Helper registry chain changed")
+        ident.update(known)
         todo[name]=(ref,ident)
     return todo
 

@@ -27,10 +27,12 @@ class CandidateStagesTest(unittest.TestCase):
             with self.assertRaises(ValueError):stage.stages(text)
 
     def test_metadata_from_another_build_cannot_be_substituted(self):
-        real={"imageId":"sha256:"+"9"*64}
-        stage.verify_identity({"api-final":{"containerimage.config.digest":real["imageId"]}},"api-final",real)
-        for notes in ({},{"api-final":{}},{"api-final":{"containerimage.config.digest":"sha256:"+"1"*64}}):
-            with self.assertRaises(ValueError):stage.verify_identity(notes,"api-final",real)
+        cfg="sha256:"+"9"*64;top="sha256:"+"a"*64
+        meta={"api-final":{"containerimage.config.digest":cfg,"containerimage.digest":top}}
+        for i in (cfg,top):
+            self.assertEqual(stage.verify_identity(meta,"api-final",{"imageId":i}),{"configDigest":cfg,"buildOutputDigest":top})
+        for notes,actual in (({},cfg),({"api-final":{}},cfg),({"api-final":{"containerimage.config.digest":cfg}},cfg),(meta,"sha256:"+"1"*64)):
+            with self.assertRaises(ValueError):stage.verify_identity(notes,"api-final",{"imageId":actual})
 
 
 if __name__=="__main__":

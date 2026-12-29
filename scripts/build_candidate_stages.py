@@ -86,13 +86,21 @@ def image_identity(ref):
     if ((data["Os"],data["Architecture"]) != ("linux", "amd64") or not re.fullmatch(DIGEST,data["Id"])
         or not layers or not all(re.fullmatch(DIGEST,l) for l in layers)):
         raise ValueError(f"Missing platform or layer identity: {ref}")
-    return {"imageId":data["Id"],"platform":"linux/amd64","orderedDiffIds":layers}
+    selected=json.loads(call("docker","image","inspect","--platform","linux/amd64",ref))[0]
+    if ((selected["Os"],selected["Architecture"])!=("linux","amd64") or selected.get("RootFS",{}).get("Layers")!=layers
+        or not re.fullmatch(DIGEST,selected["Id"])):
+        raise ValueError("Docker changed the selected filesystem or platform")
+    return {"imageId":data["Id"],"platformEngineId":selected["Id"],"platform":"linux/amd64","orderedDiffIds":layers}
 
 
 def verify_identity(metadata, target, actual):
     recorded = metadata.get(target, {}).get("containerimage.config.digest")
-    if actual["imageId"] != recorded:
+    exported=metadata.get(target, {}).get("containerimage.digest")
+    if (not isinstance(recorded,str) or not isinstance(exported,str)
+        or not re.fullmatch(DIGEST,recorded) or not re.fullmatch(DIGEST,exported)
+        or actual["imageId"] not in {recorded,exported}):
         raise ValueError(f"Build output identity mismatch for {target}: {recorded}")
+    return {"configDigest":recorded,"buildOutputDigest":exported}
 
 
 def main():
@@ -131,7 +139,7 @@ def main():
     notes=json.loads(metadata.read_text("utf8"))
     for target,entry in ledger.items():
         identity=image_identity(entry["ref"])
-        verify_identity(notes,target,identity)
+        identity.update(verify_identity(notes,target,identity))
         entry.update(identity)
     write(output/"built.json",{"source":source,"version":version,"stages":ledger})
 

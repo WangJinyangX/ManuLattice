@@ -42,7 +42,7 @@ def collect(root, source, version):
         if name in helpers.HELPERS and (result['ref']!=helpers.ref(name) or result['identity'].get('configDigest')!='sha256:'+helpers.HELPERS[name][3]):
             raise ValueError('Wrong auxiliary image identity')
         actual=stage_ids.get(name)
-        if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','orderedDiffIds','platform'))):
+        if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','platformEngineId','orderedDiffIds','platform','buildOutputDigest','configDigest'))):
             raise ValueError('Scan target differs from built target')
         for suff,key in (('scan','reportSha256'),('spdx','sbomSha256')):
             if note(f'scan/{name}.{suff}.json')!=result[key]:raise ValueError('Stage report bytes changed')
