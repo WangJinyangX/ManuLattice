@@ -100,6 +100,9 @@ def main():
     targets=scan_targets([here/"apps",here/"db"])
     copied=copies.record(targets,root)
     build.write(gate/"copied-inputs.json",copied)
+    # Bind the exact frontend build lock, not merely packages visible to one analyzer.
+    npm_lock=(root/"web/package-lock.json").read_bytes()
+    (gate/"web-source-package-lock.json").write_bytes(npm_lock)
     cache=root/".local/trivy-cache";cache.mkdir(parents=True,exist_ok=True)
     cli=["docker","run","--rm","--pull","never","--volume","/var/run/docker.sock:/var/run/docker.sock:ro",
          "--mount",f"type=bind,source={gate},target=/reports","--mount",f"type=bind,source={cache},target=/cache",
@@ -115,7 +118,7 @@ def main():
         if not raw.is_file() or not current_database(load(meta),version,datetime.now(timezone.utc)):
             raise ValueError("Missing or stale original "+key)
         dbs[key]={"metadata":load(meta),"file":filename,"sha256":sha(raw)}
-    info={"scanner":SCANNER,"copyReceiptSha256":sha(gate/"copied-inputs.json"),"databases":dbs,"source":os.environ["GITHUB_SHA"],"version":os.environ["RELEASE_VERSION"],"targets":{}}
+    info={"scanner":SCANNER,"copyReceiptSha256":sha(gate/"copied-inputs.json"),"webNpmLockSha256":sha(gate/"web-source-package-lock.json"),"databases":dbs,"source":os.environ["GITHUB_SHA"],"version":os.environ["RELEASE_VERSION"],"targets":{}}
     build.write(gate/"started.json",info)
     total=0
     for name,(ref,ident) in targets.items():
@@ -124,14 +127,20 @@ def main():
         subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
         report=load(raw)
         counts=verify_report(report,ref,ident)
-        maven_poms={}
-        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms)
+        maven_poms={};npm_rows={}
+        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms,npm_rows=npm_rows)
         proof=coverage.check(report,packages)
         # Use the exact full image scan as the SPDX source, not another tag read or independent re-scan.
         subprocess.run([*cli,"convert","--format","spdx-json","-o","/reports/"+sbom.name,"/reports/"+raw.name],check=True)
         spdx=coverage.spdx_coverage(report,load(sbom))
         if any(ident[k]!=v for k,v in build.image_identity(ref).items()):raise ValueError("Stage changed during scans")
         entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,spdxCoverage=spdx,reportSha256=sha(raw),sbomSha256=sha(sbom))
+        if name in ("web-frontend-build","web-build"):
+            # Both stages derive from the pinned Debian/glibc builder. Platform changes require fresh proof.
+            if report.get("Metadata",{}).get("OS",{}).get("Family")!="debian":raise ValueError("Actual npm builder distribution is not pinned Debian")
+            original=gate/(name+".npm-physical.json")
+            build.write(original,npm_rows)
+            entry["npmPhysical"]=dict(coverage.npm_physical_proof(npm_lock,npm_rows,name),inventorySha256=sha(original))
         if name=="api-build":
             original=gate/"api-build.poms.json";coords=gate/"api-build.pom-inputs.cdx.json";supp=gate/"api-build.pom-inputs.trivy.json"
             build.write(original,maven_poms);build.write(coords,maven.sbom(maven_poms))

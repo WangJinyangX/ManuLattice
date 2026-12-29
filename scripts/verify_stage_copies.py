@@ -21,6 +21,8 @@ EDGES = (
 SOURCE_EDGES = (
     ('agent/requirements.txt','agent-build','/opt/agent/requirements.txt'),
     *((f'agent/{name}','agent-final',f'/opt/agent/{name}') for name in ('app.py','contracts.py','provider.py')),
+    ('web/package-lock.json','web-frontend-build','/build/package-lock.json'),
+    ('web/package.json','web-frontend-build','/build/package.json'),
     ('web/nginx.conf','web-final','/etc/nginx/conf.d/default.conf'),
     ('web/licenses/vue-devtools-api-6.6.4.LICENSE','web-final','/usr/share/licenses/manulattice/npm/@vue/devtools-api/LICENSE'),
     *((name,component,'/usr/share/licenses/manulattice/'+name) for name in ('LICENSE','THIRD_PARTY.md') for component in ('api-final','agent-final','web-final')),

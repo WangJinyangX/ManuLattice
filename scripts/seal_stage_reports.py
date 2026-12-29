@@ -23,6 +23,13 @@ def collect(root, source, version):
         p=root/relative;value=secured(p);records[relative]={'bytes':p.stat().st_size,'sha256':value};return value
     for rel in ('scan/index.json','scan/started.json'):note(rel)
     if note('scan/copied-inputs.json')!=index.get('copyReceiptSha256'):raise ValueError('Missing or changed COPY receipt')
+    if note('scan/web-source-package-lock.json')!=index.get('webNpmLockSha256'):raise ValueError('Missing exact frontend source lock')
+    npm_lock=(h/'web-source-package-lock.json').read_bytes()
+    import verify_stage_copies as copies
+    lock_inventory={'.':('file',len(npm_lock),hashlib.sha256(npm_lock).hexdigest())}
+    matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('web/package-lock.json','web-frontend-build','/build/package-lock.json')]
+    if len(matching)!=1 or any(matching[0].get(k)!=v for k,v in copies.summary(lock_inventory,lock_inventory).items()):
+        raise ValueError('Frontend physical lock not bound to actual build COPY')
     need=set();stage_ids={}
     for group in ('apps','db'):
         for name in ('expected','built','bake','buildkit'):note(f'{group}/{name}.json')
@@ -57,7 +64,15 @@ def collect(root, source, version):
         for suff,key in (('scan','reportSha256'),('spdx','sbomSha256')):
             if note(f'scan/{name}.{suff}.json')!=result[key]:raise ValueError('Stage report bytes changed')
         import stage_package_coverage as coverage
-        if coverage.spdx_coverage(json.loads((h/(name+'.scan.json')).read_text('utf8')),json.loads((h/(name+'.spdx.json')).read_text('utf8')))!=result['spdxCoverage']:
+        raw_report=json.loads((h/(name+'.scan.json')).read_text('utf8'))
+        if name in ('web-frontend-build','web-build'):
+            entry=result['npmPhysical'];rel=f'scan/{name}.npm-physical.json'
+            if note(rel)!=entry['inventorySha256'] or raw_report.get('Metadata',{}).get('OS',{}).get('Family')!='debian':
+                raise ValueError('Actual npm physical inventory or builder platform changed')
+            rows=json.loads((root/rel).read_bytes());proof=coverage.npm_physical_proof(npm_lock,rows,name)
+            if any(entry.get(k)!=v for k,v in proof.items()) or coverage.check(raw_report,{('npm',row['name'],row['version']) for row in rows.values()})!=result['languageCoverage']:
+                raise ValueError('Reopened npm physical and scanned package proof differs')
+        if coverage.spdx_coverage(raw_report,json.loads((h/(name+'.spdx.json')).read_text('utf8')))!=result['spdxCoverage']:
             raise ValueError('Reopened SPDX inventory does not cover the scanned packages')
         rel=f'scan/{name}.receipt.json';note(rel)
         if json.loads((root/rel).read_text('utf8'))!=result:raise ValueError('Stage receipt does not match index')

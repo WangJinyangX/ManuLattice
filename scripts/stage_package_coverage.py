@@ -1,4 +1,5 @@
 """Cross-check detected language ecosystems against the bytes installed in each candidate stage."""
+import base64
 from contextlib import contextmanager
 from email.parser import BytesHeaderParser
 import hashlib
@@ -92,10 +93,73 @@ def npm_manifest(parts):
     return (len(tail)==1 and not tail[0].startswith(('.','@'))) or (len(tail)==2 and tail[0].startswith('@'))
 
 
+def npm_lock_name(path):
+    if not isinstance(path,str) or not path.startswith('node_modules/'):
+        raise ValueError('Unexpected npm lock path')
+    packages=path[len('node_modules/'):].split('/node_modules/')
+    pattern=r'(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*'
+    if not all(re.fullmatch(pattern,p) for p in packages):
+        raise ValueError('Unsafe or unsupported npm lock physical path')
+    return packages[-1], ('node_modules/'+'/node_modules/'.join(packages[:-1]) if len(packages)>1 else None)
+
+
+def npm_selector(values,actual):
+    if values is None:return True
+    if not isinstance(values,list) or not values or any(not isinstance(v,str) or not re.fullmatch(r'!?[a-z0-9_-]+',v) for v in values):
+        raise ValueError('Unrecognized npm platform selector')
+    include={v for v in values if not v.startswith('!')}
+    return '!'+actual not in values and (not include or actual in include)
+
+
+def npm_lock_plan(raw,production,system='linux',cpu='x64',libc='glibc'):
+    lock=json.loads(raw)
+    if lock.get('lockfileVersion')!=3 or not isinstance(lock.get('packages'),dict) or '' not in lock['packages']:
+        raise ValueError('Expected current npm v3 physical lock')
+    packages=lock['packages']; selected={}; excluded={}
+    for path,row in sorted(packages.items(),key=lambda item:(item[0].count('/node_modules/'),item[0])):
+        if not path:continue
+        name,parent=npm_lock_name(path)
+        if row.get('link') or not isinstance(row.get('version'),str) or not row['version']:
+            raise ValueError('Only exact registry package lock entries are supported')
+        integrity=row.get('integrity','')
+        try:digest=base64.b64decode(integrity.removeprefix('sha512-'),validate=True)
+        except (AttributeError,ValueError) as e:raise ValueError('Invalid locked npm integrity') from e
+        if not integrity.startswith('sha512-') or len(digest)!=64 or row.get('name',name)!=name:
+            raise ValueError('Unbound locked npm identity or alias')
+        if parent and parent not in packages:raise ValueError('Missing ancestor package in physical lock')
+        if parent in excluded:
+            excluded[path]='excluded-ancestor'
+        elif production and row.get('dev') is True:
+            excluded[path]='development-only'
+        elif not all(npm_selector(row.get(key),actual) for key,actual in [('os',system),('cpu',cpu),('libc',libc)]):
+            if row.get('optional') is not True:raise ValueError('An obligatory lock entry is incompatible with the actual platform')
+            excluded[path]='inapplicable-optional-platform'
+        else:selected[path]=(name,row['version'])
+    if not selected or len(selected)+len(excluded)!=len(packages)-1:
+        raise ValueError('Incomplete physical npm lock planning')
+    return selected,excluded
+
+
+def npm_physical_proof(raw,observed,stage):
+    if stage not in ('web-frontend-build','web-build'):raise ValueError('Unknown npm build stage')
+    selected,excluded=npm_lock_plan(raw,production=stage=='web-build')
+    if not isinstance(observed,dict):raise ValueError('Missing physical npm manifest map')
+    missing=set(selected)-set(observed);unexpected=set(observed)-set(selected)
+    if missing or unexpected:
+        raise ValueError('Installed physical npm paths differ from same-source lock: missing %d, unexpected %d'%(len(missing),len(unexpected)))
+    for path,(name,version) in selected.items():
+        meta=observed[path]
+        if not isinstance(meta,dict) or set(meta)!={'name','version','manifestSha256'} or (meta['name'],meta['version'])!=(name,version) or not isinstance(meta['manifestSha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',meta['manifestSha256']):
+            raise ValueError('Installed manifest identity differs from exact npm lock: '+path)
+    def proof_hash(value):return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return {'lockSha256':hashlib.sha256(raw).hexdigest(),'platform':'linux/amd64/glibc','actualPaths':len(observed),
+            'declaredPaths':len(selected)+len(excluded),'excludedPaths':excluded,'physicalManifestSha256':proof_hash(observed)}
+
+
 import acceptance_helpers as helpers
 
 
-def inventory(name,image,root,siblings=None,maven_poms=None):
+def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
@@ -103,9 +167,13 @@ def inventory(name,image,root,siblings=None,maven_poms=None):
         expected.add((kind,norm(kind,package),version))
     with stage(image) as cid:
         if name in ('web-build','web-frontend-build'):
+            if npm_rows is None:raise ValueError('Require physical npm inventory output')
             def visit(parts,tar,item):
                 if npm_manifest(parts):
-                    data=json.loads(small(tar,item));record('npm',data['name'],data['version'])
+                    raw=small(tar,item);data=json.loads(raw);path='node_modules/'+'/'.join(parts[:-1])
+                    if path in npm_rows:raise ValueError('Duplicate physical npm manifest')
+                    npm_rows[path]={'name':data['name'],'version':data['version'],'manifestSha256':hashlib.sha256(raw).hexdigest()}
+                    record('npm',data['name'],data['version'])
             files(cid,'/build/node_modules',visit)
             if name=='web-frontend-build' and not {'vite','typescript'}<={x[1] for x in expected}:raise ValueError('Missing frontend development tools')
         elif name in ('agent-build','agent-final'):

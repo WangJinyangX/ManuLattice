@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import io
 import tarfile
 import tempfile
@@ -59,6 +61,40 @@ class ProvenanceGatesTest(unittest.TestCase):
             self.assertTrue(coverage.npm_manifest(name.split('/')))
         for name in ('vite/docs/package.json','vite/templates/hello/package.json','.cache/package.json'):
             self.assertFalse(coverage.npm_manifest(name.split('/')))
+
+    def test_current_web_lock_has_exact_gnu_and_production_physical_plans(self):
+        raw=(Path(__file__).resolve().parents[1]/'web/package-lock.json').read_bytes()
+        full,excluded=coverage.npm_lock_plan(raw,False)
+        prod,prod_excluded=coverage.npm_lock_plan(raw,True)
+        self.assertEqual((len(full),len(excluded),len(prod),len(prod_excluded)),(57,27,26,58))
+        for name in ('@rolldown/binding-linux-x64-gnu','lightningcss-linux-x64-gnu'):
+            path='node_modules/'+name;self.assertIn(path,full);self.assertNotIn(path,prod)
+        self.assertNotIn('node_modules/fsevents',full)
+        self.assertEqual(excluded['node_modules/@rolldown/binding-linux-x64-musl'],'inapplicable-optional-platform')
+        def manifest(plan):return {path:{'name':name,'version':v,'manifestSha256':'a'*64} for path,(name,v) in plan.items()}
+        self.assertEqual(coverage.npm_physical_proof(raw,manifest(full),'web-frontend-build')['actualPaths'],57)
+        self.assertEqual(coverage.npm_physical_proof(raw,manifest(prod),'web-build')['actualPaths'],26)
+        # Even an applicable optional native package cannot silently disappear from this locked installation.
+        for missing in ('node_modules/vue','node_modules/@rolldown/binding-linux-x64-gnu'):
+            altered=manifest(full);del altered[missing]
+            with self.assertRaises(ValueError):coverage.npm_physical_proof(raw,altered,'web-frontend-build')
+        altered=manifest(full);altered['node_modules/vue']['version']='0.0.0'
+        with self.assertRaises(ValueError):coverage.npm_physical_proof(raw,altered,'web-frontend-build')
+        altered=manifest(full);altered['node_modules/@rolldown/binding-linux-x64-musl']={'name':'@rolldown/binding-linux-x64-musl','version':'1.6.0','manifestSha256':'a'*64}
+        with self.assertRaises(ValueError):coverage.npm_physical_proof(raw,altered,'web-frontend-build')
+
+    def test_npm_lock_unbound_required_or_nested_path_is_rejected(self):
+        entry={'version':'1.0.0','integrity':'sha512-'+base64.b64encode(b'a'*64).decode()}
+        def raw(rows):return json.dumps({'lockfileVersion':3,'packages':{'':{},**rows}}).encode()
+        for invalid in ({'node_modules/p':dict(entry,os=['darwin'])},
+                        {'node_modules/p/node_modules/q':entry},
+                        {'node_modules/../x':entry},
+                        {'node_modules/p':dict(entry,integrity='sha512-invalid')},
+                        {'node_modules/p':dict(entry,name='other')}):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):coverage.npm_lock_plan(raw(invalid),False)
+        full,excluded=coverage.npm_lock_plan(raw({'node_modules/p':dict(entry,os=['darwin'],optional=True),'node_modules/p/node_modules/q':entry,'node_modules/z':entry}),False)
+        self.assertEqual(full,{'node_modules/z':('z','1.0.0')})
+        self.assertEqual(excluded,{'node_modules/p':'inapplicable-optional-platform','node_modules/p/node_modules/q':'excluded-ancestor'})
 
     def test_can_reopen_local_raw_evidence_and_detect_wrong_hash_size_or_missing_file(self):
         with tempfile.TemporaryDirectory() as d:
