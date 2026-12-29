@@ -4,6 +4,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+import acceptance_helpers as helpers
 import stage_package_coverage as coverage
 import seal_stage_reports as seal
 
@@ -19,6 +20,15 @@ class ProvenanceGatesTest(unittest.TestCase):
         receipt=coverage.check({'Results':[rock,{'Class':'lang-pkgs','Packages':entries}]},expected)
         self.assertEqual(receipt['expectedCount'],2)
         self.assertEqual(coverage.purl_pair({'Identifier':{'PURL':'pkg:npm/%40vue/compiler-core@3.5.12'}}),('npm','@vue/compiler-core','3.5.12'))
+
+    def test_helpers_link_exact_engine_platform_and_config_identities(self):
+        for name,(tag,idx,platform,config,_) in helpers.HELPERS.items():
+            repo=tag.rsplit(':',1)[0]
+            digest=repo+'@sha256:'+idx
+            for value in (idx,platform,config):
+                self.assertEqual(helpers.bind(name,'sha256:'+value,[digest])['configDigest'],'sha256:'+config)
+            for value,refs in ((idx,[]),('0'*64,[digest]),(config,['other/registry@sha256:'+idx])):
+                with self.assertRaises(ValueError):helpers.bind(name,'sha256:'+value,refs)
 
     def test_only_package_roots_belong_to_installed_node_tree(self):
         for name in ('vite/package.json','@vue/shared/package.json','vite/node_modules/pkg/package.json'):

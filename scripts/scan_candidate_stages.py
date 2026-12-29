@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import build_candidate_stages as build
+import acceptance_helpers as helpers
 import verify_stage_copies as copies
 import stage_package_coverage as coverage
 
@@ -30,7 +31,8 @@ def verify_report(report,ref,identity):
     if report.get("SchemaVersion") != 2 or report.get("Trivy",{}).get("Version")!="0.77.0":
         raise ValueError("Unexpected scanner or report schema")
     if (report.get("ArtifactName")!=ref or report.get("ArtifactType")!="container_image"
-        or meta.get("ImageID")!=identity["imageId"] or meta.get("DiffIDs")!=identity["orderedDiffIds"]):
+        or meta.get("ImageID") not in {identity["imageId"],identity.get("configDigest",identity["imageId"])}
+        or meta.get("DiffIDs")!=identity["orderedDiffIds"]):
         raise ValueError("Scan target does not match the build identity")
     results=report.get("Results",[])
     if not results or not any(r.get("Packages") for r in results):
@@ -72,6 +74,12 @@ def scan_targets(directories):
             layers=todo[key][1]["orderedDiffIds"]
             if identity["orderedDiffIds"][:len(layers)]!=layers:
                 raise ValueError("Exported stage does not inherit its declared platform base")
+    for name in helpers.HELPERS:
+        ref=helpers.ref(name)
+        subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)
+        ident=build.image_identity(ref)
+        ident.update(helpers.verify(name,ref))
+        todo[name]=(ref,ident)
     return todo
 
 
@@ -115,7 +123,7 @@ def main():
         proof=coverage.check(report,packages)
         subprocess.run([*common,"--format","spdx-json","-o","/reports/"+sbom.name,ref],check=True)
         if not load(sbom).get("packages"):raise ValueError("Missing stage SBOM packages")
-        if build.image_identity(ref)!=ident:raise ValueError("Stage changed during scans")
+        if any(ident[k]!=v for k,v in build.image_identity(ref).items()):raise ValueError("Stage changed during scans")
         entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,reportSha256=sha(raw),sbomSha256=sha(sbom))
         info["targets"][name]=entry;build.write(gate/(name+".receipt.json"),entry)
         total+=sum(counts.values())

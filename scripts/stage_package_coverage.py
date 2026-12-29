@@ -75,8 +75,11 @@ def npm_manifest(parts):
     return (len(tail)==1 and not tail[0].startswith(('.','@'))) or (len(tail)==2 and tail[0].startswith('@'))
 
 
+import acceptance_helpers as helpers
+
+
 def inventory(name,image,root,siblings=None):
-    if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final'}:return set()
+    if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
         if not package or not version:raise ValueError('Installed package identity incomplete')
@@ -148,8 +151,8 @@ def inventory(name,image,root,siblings=None):
                         else:unknown.append(parts[-1])
             files(cid,'/root/.m2/wrapper/dists',visit)
             if unknown:raise ValueError('Maven distribution JARs need identity reconciliation: '+', '.join(sorted(unknown)))
-        elif name in ('db-compiler','db-final'):
-            remote='/out/gosu' if name=='db-compiler' else '/usr/local/bin/gosu'
+        elif name in ('db-compiler','db-final',*helpers.HELPERS):
+            remote=helpers.HELPERS[name][4] if name in helpers.HELPERS else ('/out/gosu' if name=='db-compiler' else '/usr/local/bin/gosu')
             with tempfile.TemporaryDirectory() as tmp:
                 from pathlib import Path
                 dest=Path(tmp)/'gosu'

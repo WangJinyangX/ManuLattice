@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import tarfile
+import acceptance_helpers as helpers
 
 def digest_file(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -34,9 +35,12 @@ def collect(root, source, version):
             if any(info.get(k)!=v for k,v in recipe['stages'][stage].items()):raise ValueError('Stage input changed')
             need.update((stage,'base-'+info['base'].rsplit(':',1)[1]))
             stage_ids[stage]=info
+    need.update(helpers.HELPERS)
     if need!=set(index['targets']):raise ValueError('A stage/base report is missing')
     for name,result in index['targets'].items():
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,96}',name):raise ValueError('Invalid stage name')
+        if name in helpers.HELPERS and (result['ref']!=helpers.ref(name) or result['identity'].get('configDigest')!='sha256:'+helpers.HELPERS[name][3]):
+            raise ValueError('Wrong auxiliary image identity')
         actual=stage_ids.get(name)
         if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','orderedDiffIds','platform'))):
             raise ValueError('Scan target differs from built target')
