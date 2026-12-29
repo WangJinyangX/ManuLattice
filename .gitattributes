@@ -12,3 +12,4 @@ deploy/docker/postgres/licenses/* -text
 deploy/docker/postgres/licenses.sha256 text eol=lf
 agent/apk-retry-classifier.awk text eol=lf
 backend/docker/maven-materials.tsv text eol=lf
+backend/pom.xml text eol=lf
