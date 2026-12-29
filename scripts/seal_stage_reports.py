@@ -78,6 +78,10 @@ def collect(root, source, version):
             if note(rel)!=entry['inventorySha256'] or raw_report.get('Metadata',{}).get('OS',{}).get('Family')!='debian':
                 raise ValueError('Actual npm physical inventory or builder platform changed')
             rows=json.loads((root/rel).read_bytes());proof=coverage.npm_physical_proof(npm_lock,rows,name)
+            import npm_transport_evidence as npm_transport
+            material_rel=f'scan/{name}.npm-materials.json'
+            if note(material_rel)!=result['npmMaterials']['archiveReceiptSha256'] or npm_transport.proof(npm_lock,(root/material_rel).read_bytes(),rows,name)!=result['npmMaterials']:
+                raise ValueError('Reopened original npm archive transport and installed manifest mismatch')
             if any(entry.get(k)!=v for k,v in proof.items()) or coverage.check(raw_report,{('npm',row['name'],row['version']) for row in rows.values()})!=result['languageCoverage']:
                 raise ValueError('Reopened npm physical and scanned package proof differs')
         if name in ('api-toolchain','api-build'):
@@ -103,6 +107,8 @@ def collect(root, source, version):
         rel=f'scan/{name}.receipt.json';note(rel)
         if json.loads((root/rel).read_text('utf8'))!=result:raise ValueError('Stage receipt does not match index')
         if sum(result['counts'].values())!=0:raise ValueError('Known active finding in the candidate')
+    if index['targets']['web-frontend-build']['npmMaterials']['archiveReceiptSha256']!=index['targets']['web-build']['npmMaterials']['archiveReceiptSha256']:
+        raise ValueError('Reopened Web stages differ on their actual original public archive inputs')
     if index['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=index['targets']['agent-final']['pythonPhysical']['appFileSHA256']:
         raise ValueError('Reopened Agent build-to-final application bytes differ')
     return {'source':source,'version':version,'targets':len(need),'privateFiles':records,'stageIndexSha256':records['scan/index.json']['sha256']}

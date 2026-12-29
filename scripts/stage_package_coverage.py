@@ -202,7 +202,7 @@ import acceptance_helpers as helpers
 import python_wheel_evidence as python_wheels
 
 
-def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None,python_rows=None):
+def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None,python_rows=None,npm_materials=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
@@ -229,6 +229,12 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
                     npm_rows[path]={'name':data['name'],'version':data['version'],'manifestSha256':hashlib.sha256(raw).hexdigest()}
                     record('npm',data['name'],data['version'])
             files(cid,'/build/node_modules',visit)
+            if npm_materials is None:raise ValueError('Require original npm archive input receipt')
+            def original(parts,tar,item):
+                if parts or npm_materials:raise ValueError('Unexpected original npm archive receipt shape')
+                npm_materials.append(small(tar,item))
+            files(cid,'/build/npm-materials-evidence.json',original)
+            if len(npm_materials)!=1:raise ValueError('Missing original npm archive input receipt')
             if name=='web-frontend-build' and not {'vite','typescript'}<={x[1] for x in expected}:raise ValueError('Missing frontend development tools')
         elif name in ('agent-build','agent-final'):
             if python_rows is None:raise ValueError('Require physical Python wheel/output inventory')

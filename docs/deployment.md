@@ -129,6 +129,8 @@ MANULATTICE_WEB_IMAGE=manulattice-web:manulattice-source-dev
 MANULATTICE_AGENT_IMAGE=manulattice-agent:manulattice-source-dev
 ```
 
+源码构建如需减少 Docker 内重复访问 npm 仓库，可先在项目根目录使用 Node.js 24.24.0 执行 `node web/npm-materials.mjs prepare`。它根据同一锁文件从官方 npm 仓库取得 Linux amd64/glibc 所需的公开原包并逐件检查摘要，原包仅存于被 Git 忽略的 `web/.npm-materials/`。未预取时仍支持 Docker 构建内从同一官方来源取得材料。构建继续执行标准 npm 安装、生命周期和清点；在线依赖审计单独运行。正式镜像安装无需此步骤。
+
 ```sh
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build db api web && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml up -d --no-build --wait && \

@@ -43,7 +43,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        npm --prefix web ci
+        node web/npm-materials.mjs seed-host
+        npm --prefix web ci --offline --cache="$PWD/.local/npm-transport-host-cache" --no-audit --no-fund
+        (cd web && npm audit --audit-level=low --registry=https://registry.npmjs.org)
         (cd web && npx playwright install --with-deps chromium)
         node scripts/verify-source.mjs --images --agent-stub
         (cd web && npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org)

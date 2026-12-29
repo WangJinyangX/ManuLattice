@@ -42,6 +42,7 @@ INPUTS = (
     "deploy/compose/compose.agent.yaml", "deploy/compose/compose.agent.source.yaml",
     "backend/Dockerfile", "backend/.dockerignore", "backend/pom.xml", "backend/.mvn/wrapper/maven-wrapper.properties",
     "web/Dockerfile", "web/.dockerignore", "web/package.json", "web/package-lock.json",
+    "web/npm-materials.mjs", "web/.npm-materials/.gitignore", "scripts/npm_transport_evidence.py",
     "agent/Dockerfile", "agent/.dockerignore", "agent/requirements.txt", "agent/requirements.in", "agent/requirements-wheels.json",
     "agent/install-locked.py", "agent/remove-bundled-pip.py", "agent/upgrade-apk.sh", "agent/apk-retry-classifier.awk", "scripts/python_wheel_evidence.py", "LICENSE", "THIRD_PARTY.md",
     "deploy/postgres/db-init.sh", "deploy/postgres/db-roles.sql",

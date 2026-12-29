@@ -20,6 +20,7 @@ import verify_stage_copies as copies
 import stage_package_coverage as coverage
 import python_wheel_evidence as python_wheels
 import maven_input_evidence as maven
+import npm_transport_evidence as npm_transport
 
 SCANNER="aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 
@@ -132,8 +133,8 @@ def main():
         subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
         report=load(raw)
         counts=verify_report(report,ref,ident)
-        maven_poms={};npm_rows={};maven_tool_rows={};python_rows={}
-        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms,npm_rows=npm_rows,maven_tool_rows=maven_tool_rows,python_rows=python_rows)
+        maven_poms={};npm_rows={};maven_tool_rows={};python_rows={};npm_materials=[]
+        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms,npm_rows=npm_rows,maven_tool_rows=maven_tool_rows,python_rows=python_rows,npm_materials=npm_materials)
         proof=coverage.check(report,packages)
         # Use the exact full image scan as the SPDX source, not another tag read or independent re-scan.
         subprocess.run([*cli,"convert","--format","spdx-json","-o","/reports/"+sbom.name,"/reports/"+raw.name],check=True)
@@ -146,6 +147,9 @@ def main():
             original=gate/(name+".npm-physical.json")
             build.write(original,npm_rows)
             entry["npmPhysical"]=dict(coverage.npm_physical_proof(npm_lock,npm_rows,name),inventorySha256=sha(original))
+            raw_material=gate/(name+".npm-materials.json")
+            with raw_material.open("xb") as f:f.write(npm_materials[0])
+            entry["npmMaterials"]=npm_transport.proof(npm_lock,npm_materials[0],npm_rows,name)
         if name in ("api-toolchain","api-build"):
             original=gate/(name+".maven-tool-physical.json")
             build.write(original,maven_tool_rows)
@@ -168,6 +172,8 @@ def main():
             counts["MavenInputFindings"]=extra["findings"]
         info["targets"][name]=entry;build.write(gate/(name+".receipt.json"),entry)
         total+=sum(counts.values())
+    if info['targets']['web-frontend-build']['npmMaterials']['archiveReceiptSha256']!=info['targets']['web-build']['npmMaterials']['archiveReceiptSha256']:
+        raise ValueError("Web stages differ on their actual official archive input")
     if info['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=info['targets']['agent-final']['pythonPhysical']['appFileSHA256']:
         raise ValueError("Actual Agent installed files differ across the build-to-final COPY")
     for key,data in dbs.items():

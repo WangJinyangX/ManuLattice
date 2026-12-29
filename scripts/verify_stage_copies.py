@@ -23,6 +23,7 @@ SOURCE_EDGES = (
     *((f'agent/{name}','agent-build',f'/opt/agent/{name}') for name in ('requirements.txt','requirements.in','requirements-wheels.json','install-locked.py','remove-bundled-pip.py','upgrade-apk.sh','apk-retry-classifier.awk')),
     *((f'agent/{name}','agent-final',f'/opt/agent/{name}') for name in ('app.py','contracts.py','provider.py')),
     ('web/package-lock.json','web-frontend-build','/build/package-lock.json'),
+    ('web/npm-materials.mjs','web-frontend-build','/build/npm-materials.mjs'),
     ('web/package.json','web-frontend-build','/build/package.json'),
     ('web/nginx.conf','web-final','/etc/nginx/conf.d/default.conf'),
     ('web/licenses/vue-devtools-api-6.6.4.LICENSE','web-final','/usr/share/licenses/manulattice/npm/@vue/devtools-api/LICENSE'),

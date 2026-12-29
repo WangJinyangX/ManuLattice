@@ -138,6 +138,8 @@ def main():
         return
     if call("git","rev-parse","HEAD").strip() != source or call("git","status","--porcelain","--untracked-files=normal").strip():
         raise ValueError("A clean checkout of the exact candidate source is required")
+    if args.group == "apps":
+        subprocess.run(["node","web/npm-materials.mjs","prepare"],cwd=ROOT,check=True)
     output = ROOT / ".local" / "release" / "stages" / namespace / args.group
     output.mkdir(parents=True, exist_ok=False)
     definition, metadata = output/"bake.json", output/"buildkit.json"
