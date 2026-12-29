@@ -43,6 +43,23 @@ def check(report,expected,required_os=True):
     return {'expectedCount':len(expected),'expectedSha256':hashlib.sha256(json.dumps(sorted(expected)).encode()).hexdigest()}
 
 
+def spdx_coverage(report, sbom):
+    if sbom.get('spdxVersion') not in {'SPDX-2.2','SPDX-2.3'}:
+        raise ValueError('Unexpected SBOM format')
+    expected=set()
+    for r in report.get('Results',[]):
+        for p in r.get('Packages') or []:
+            ident=(p.get('Identifier') or {}).get('PURL') or (p.get('PkgIdentifier') or {}).get('PURL')
+            if not isinstance(ident,str) or not ident.startswith('pkg:'):
+                raise ValueError('Scan package needs reconciliation: missing a canonical package URL')
+            expected.add(ident)
+    actual={ref.get('referenceLocator') for p in (sbom.get('packages') or [])
+            for ref in p.get('externalRefs',[]) if ref.get('referenceType','').lower()=='purl'}
+    if not expected or not expected<=actual:
+        raise ValueError('SPDX misses scan inventory; expected %d, missing %d'%(len(expected),len(expected-actual)))
+    return {'rawUniquePurls':len(expected),'matchedPurlsSha256':hashlib.sha256(json.dumps(sorted(expected)).encode()).hexdigest()}
+
+
 @contextmanager
 def stage(ref):
     cid=subprocess.check_output(['docker','create','--network','none','--entrypoint','/bin/true',ref],text=True).strip()

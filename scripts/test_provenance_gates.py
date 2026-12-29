@@ -22,6 +22,16 @@ class ProvenanceGatesTest(unittest.TestCase):
         self.assertEqual(receipt['expectedCount'],2)
         self.assertEqual(coverage.purl_pair({'Identifier':{'PURL':'pkg:npm/%40vue/compiler-core@3.5.12'}}),('npm','@vue/compiler-core','3.5.12'))
 
+    def test_spdx_cannot_replace_full_image_inventory_with_one_or_with_a_stale_version(self):
+        purls=['pkg:apk/alpine/p@1?arch=x86_64','pkg:golang/example.com/lib@v1.2.0']
+        raw={'Results':[{'Packages':[{'Identifier':{'PURL':p}} for p in purls]}]}
+        def doc(refs):
+            return {'spdxVersion':'SPDX-2.3','packages':[{'externalRefs':[{'referenceType':'purl','referenceLocator':p}]} for p in refs]}
+        self.assertEqual(coverage.spdx_coverage(raw,doc(purls))['rawUniquePurls'],2)
+        for incomplete in (doc(purls[:1]),doc([purls[0],purls[1].replace('1.2.0','1.1.0')]),doc([])):
+            with self.assertRaises(ValueError):coverage.spdx_coverage(raw,incomplete)
+        with self.assertRaises(ValueError):coverage.spdx_coverage({'Results':[{'Packages':[{'Name':'unresolved'}]}]},doc(purls))
+
     def test_helpers_link_exact_engine_platform_and_config_identities(self):
         for name,(tag,idx,platform,config,_) in helpers.HELPERS.items():
             repo=tag.rsplit(':',1)[0]

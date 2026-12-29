@@ -56,6 +56,9 @@ def collect(root, source, version):
                 raise ValueError('Incorrect resolved Maven inputs or findings')
         for suff,key in (('scan','reportSha256'),('spdx','sbomSha256')):
             if note(f'scan/{name}.{suff}.json')!=result[key]:raise ValueError('Stage report bytes changed')
+        import stage_package_coverage as coverage
+        if coverage.spdx_coverage(json.loads((h/(name+'.scan.json')).read_text('utf8')),json.loads((h/(name+'.spdx.json')).read_text('utf8')))!=result['spdxCoverage']:
+            raise ValueError('Reopened SPDX inventory does not cover the scanned packages')
         rel=f'scan/{name}.receipt.json';note(rel)
         if json.loads((root/rel).read_text('utf8'))!=result:raise ValueError('Stage receipt does not match index')
         if sum(result['counts'].values())!=0:raise ValueError('Known active finding in the candidate')

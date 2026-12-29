@@ -127,10 +127,11 @@ def main():
         maven_poms={}
         packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms)
         proof=coverage.check(report,packages)
-        subprocess.run([*common,"--format","spdx-json","-o","/reports/"+sbom.name,ref],check=True)
-        if not load(sbom).get("packages"):raise ValueError("Missing stage SBOM packages")
+        # Use the exact full image scan as the SPDX source, not another tag read or independent re-scan.
+        subprocess.run([*cli,"convert","--format","spdx-json","-o","/reports/"+sbom.name,"/reports/"+raw.name],check=True)
+        spdx=coverage.spdx_coverage(report,load(sbom))
         if any(ident[k]!=v for k,v in build.image_identity(ref).items()):raise ValueError("Stage changed during scans")
-        entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,reportSha256=sha(raw),sbomSha256=sha(sbom))
+        entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,spdxCoverage=spdx,reportSha256=sha(raw),sbomSha256=sha(sbom))
         if name=="api-build":
             original=gate/"api-build.poms.json";coords=gate/"api-build.pom-inputs.cdx.json";supp=gate/"api-build.pom-inputs.trivy.json"
             build.write(original,maven_poms);build.write(coords,maven.sbom(maven_poms))
