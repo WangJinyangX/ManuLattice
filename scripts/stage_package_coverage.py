@@ -199,9 +199,10 @@ def npm_physical_proof(raw,observed,stage):
 
 
 import acceptance_helpers as helpers
+import python_wheel_evidence as python_wheels
 
 
-def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None):
+def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None,python_rows=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
@@ -230,13 +231,46 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
             files(cid,'/build/node_modules',visit)
             if name=='web-frontend-build' and not {'vite','typescript'}<={x[1] for x in expected}:raise ValueError('Missing frontend development tools')
         elif name in ('agent-build','agent-final'):
+            if python_rows is None:raise ValueError('Require physical Python wheel/output inventory')
+            python_rows.update(appRows={},appFiles={},toolRows={},wheels={},installerReport=None)
+            def meta(parts,raw,group):
+                headers=BytesHeaderParser().parsebytes(raw);path='/'.join(parts)
+                if path in group:raise ValueError('Duplicate physical Python metadata')
+                group[path]={'name':norm('pypi',headers['Name']),'version':headers['Version'],'sha256':hashlib.sha256(raw).hexdigest()}
             def visit(parts,tar,item):
+                path='/'.join(parts)
+                if path in python_rows['appFiles']:raise ValueError('Duplicate installed Python file')
                 if len(parts)==2 and parts[0].endswith('.dist-info') and parts[1]=='METADATA':
-                    headers=BytesHeaderParser().parsebytes(small(tar,item));record('pypi',headers['Name'],headers['Version'])
+                    raw=small(tar,item);meta(parts,raw,python_rows['appRows']);digest=hashlib.sha256(raw).hexdigest()
+                else:
+                    with tar.extractfile(item) as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+                python_rows['appFiles'][path]='sha256:'+digest
             files(cid,'/opt/requirements',visit)
             locked={(norm('pypi',a),b) for line in (root/'agent/requirements.txt').read_text('utf8').splitlines()
                     if line.strip() and not line.startswith('#') for a,b in [line.strip().split('==')]}
-            if {(p,v) for _,p,v in expected}!=locked:raise ValueError('Installed Python tree differs from exact requirements')
+            if {(r['name'],r['version']) for r in python_rows['appRows'].values()}!=locked:
+                raise ValueError('Installed Python tree differs from exact requirements')
+            def unexpected_pip(parts,tar,item):
+                if parts and (parts[0]=='pip' or parts[0].startswith('pip-')):raise ValueError('Unused bundled pip still physically installed in an Agent derivative')
+            files(cid,'/usr/local/lib/python3.13/site-packages',unexpected_pip)
+            def unexpected_bootstrap(parts,tar,item):
+                if parts and parts[-1].startswith('pip-') and parts[-1].endswith('.whl'):raise ValueError('Unused bootstrap wheel still physically present')
+            files(cid,'/usr/local/lib/python3.13/ensurepip/_bundled',unexpected_bootstrap)
+            if name=='agent-build':
+                def tool_meta(parts,tar,item):
+                    if len(parts)==2 and parts[0].endswith('.dist-info') and parts[1]=='METADATA':meta(parts,small(tar,item),python_rows['toolRows'])
+                def raw_wheel(parts,tar,item):
+                    if len(parts)!=1 or parts[0] in python_rows['wheels']:raise ValueError('Unexpected or duplicate raw original wheel path')
+                    with tar.extractfile(item) as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+                    python_rows['wheels'][parts[0]]={'size':item.size,'sha256':sha}
+                def report(parts,tar,item):
+                    if python_rows['installerReport'] is not None:raise ValueError('Multiple installer output files')
+                    raw=small(tar,item);python_rows['installerReport']={'sha256':hashlib.sha256(raw).hexdigest(),'base64':base64.b64encode(raw).decode('ascii')}
+                files(cid,'/opt/agent-build-tools/tool-root',tool_meta)
+                files(cid,'/opt/agent-build-tools/wheels',raw_wheel)
+                files(cid,'/opt/agent-build-tools/installer-inputs.json',report)
+            python_wheels.proof((root/'agent/requirements-wheels.json').read_bytes(),python_rows,name)
+            expected.update(python_wheels.expected_coordinates(python_rows))
         elif name=='api-build':
             def visit(parts,tar,item):
                 if maven_poms is not None and parts and parts[-1].endswith('.pom'):

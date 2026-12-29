@@ -4,3 +4,7 @@
 !contracts.py
 !provider.py
 !requirements.txt
+!requirements.in
+!requirements-wheels.json
+!install-locked.py
+!remove-bundled-pip.py

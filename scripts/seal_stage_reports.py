@@ -27,11 +27,17 @@ def collect(root, source, version):
     npm_lock=(h/'web-source-package-lock.json').read_bytes()
     if note('scan/maven-toolchain-lock.json')!=index.get('mavenToolchainLockSha256'):raise ValueError('Missing exact Maven tool lock')
     maven_lock=(h/'maven-toolchain-lock.json').read_bytes()
+    if note('scan/agent-wheel-lock.json')!=index.get('pythonWheelLockSha256'):raise ValueError('Missing exact Agent wheel source lock')
+    python_lock=(h/'agent-wheel-lock.json').read_bytes()
     import verify_stage_copies as copies
     lock_inventory={'.':('file',len(npm_lock),hashlib.sha256(npm_lock).hexdigest())}
     matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('web/package-lock.json','web-frontend-build','/build/package-lock.json')]
     if len(matching)!=1 or any(matching[0].get(k)!=v for k,v in copies.summary(lock_inventory,lock_inventory).items()):
         raise ValueError('Frontend physical lock not bound to actual build COPY')
+    wheel_inventory={'.':('file',len(python_lock),hashlib.sha256(python_lock).hexdigest())}
+    wheel_matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('agent/requirements-wheels.json','agent-build','/opt/agent/requirements-wheels.json')]
+    if len(wheel_matching)!=1 or any(wheel_matching[0].get(k)!=v for k,v in copies.summary(wheel_inventory,wheel_inventory).items()):
+        raise ValueError('Python wheel lock not bound to actual build COPY')
     need=set();stage_ids={}
     for group in ('apps','db'):
         for name in ('expected','built','bake','buildkit'):note(f'{group}/{name}.json')
@@ -81,11 +87,24 @@ def collect(root, source, version):
             if any(entry.get(k)!=v for k,v in proof.items()):raise ValueError('Reopened Maven tool identity mismatch')
             actual_coverage=coverage.check(raw_report,{('maven',row['package'],row['version']) for row in rows.values()})
             if name=='api-toolchain' and actual_coverage!=result['languageCoverage']:raise ValueError('Maven tool language proof changed')
+        if name in ('agent-build','agent-final'):
+            import python_wheel_evidence as python_wheels
+            entry=result['pythonPhysical'];rel=f'scan/{name}.python-physical.json'
+            if note(rel)!=entry['inventorySha256'] or raw_report.get('Metadata',{}).get('OS',{}).get('Family')!='alpine':
+                raise ValueError('Changed actual Python wheel/material inventory')
+            rows=json.loads((root/rel).read_bytes());proof=python_wheels.proof(python_lock,rows,name)
+            if any(entry.get(k)!=v for k,v in proof.items()) or coverage.check(raw_report,python_wheels.expected_coordinates(rows))!=result['languageCoverage']:
+                raise ValueError('Reopened Python wheel/installed/scanned package identity differs')
+            python_scan={p[1] for r in raw_report.get('Results',[]) if r.get('Class')=='lang-pkgs' for x in r.get('Packages',[]) if (p:=coverage.purl_pair(x)) and p[0]=='pypi'}
+            if 'pip' in python_scan or (name=='agent-final' and python_scan.intersection(python_wheels.TOOLS)):
+                raise ValueError('Retired pip or build-only wheels still in derivative scan')
         if coverage.spdx_coverage(raw_report,json.loads((h/(name+'.spdx.json')).read_text('utf8')))!=result['spdxCoverage']:
             raise ValueError('Reopened SPDX inventory does not cover the scanned packages')
         rel=f'scan/{name}.receipt.json';note(rel)
         if json.loads((root/rel).read_text('utf8'))!=result:raise ValueError('Stage receipt does not match index')
         if sum(result['counts'].values())!=0:raise ValueError('Known active finding in the candidate')
+    if index['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=index['targets']['agent-final']['pythonPhysical']['appFileSHA256']:
+        raise ValueError('Reopened Agent build-to-final application bytes differ')
     return {'source':source,'version':version,'targets':len(need),'privateFiles':records,'stageIndexSha256':records['scan/index.json']['sha256']}
 
 def verify_archive(path,receipt):
