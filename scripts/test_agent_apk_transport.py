@@ -38,7 +38,7 @@ class AgentApkTransportTests(unittest.TestCase):
         self.assertNotEqual(self.classify('OK: 17 MiB in 38 packages\n'),0)
 
     def test_cert_signature_auth_rate_and_unknown_errors_remain_fail_closed(self):
-        for extra in ('ERROR: UNTRUSTED signature\n','error: TLS certificate validation failed\n','HTTP 429 Too Many Requests\n','WARNING: packet rejected\n','ERROR: permission denied\n','WARNING: fetching https://dl-3.alpinelinux.org/alpine/v3.25/community/x86_64/other.apk: I/O error\n'):
+        for extra in ('ERROR: UNTRUSTED signature\n','error: TLS certificate validation failed\n','HTTP 429 Too Many Requests\n','WARNING: packet rejected\n','warning: unknown condition\n','error: unknown condition\n','  Error: unknown condition\n','ERROR: permission denied\n','WARNING: fetching https://dl-3.alpinelinux.org/alpine/v3.25/community/x86_64/other.apk: I/O error\n'):
             with self.subTest(extra=extra):self.assertNotEqual(self.classify(TRANSIENT+extra),0)
         self.assertNotEqual(self.classify('ERROR: Refusing to use untrusted repository indexes: I/O error\n'),0)
 

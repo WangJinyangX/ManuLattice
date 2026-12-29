@@ -11,7 +11,7 @@ BEGIN {
     if (line == main || line == community) transient = 1
     else if (line == "ERROR: Refusing to use untrusted repository indexes: I/O error" ||
              line == "ERROR: Failed to open apk database: I/O error") { }
-    else if (line ~ /^(ERROR|WARNING):/) bad = 1
+    else if (tolower(line) ~ /^[[:space:]]*(error|warning):/) bad = 1
     if (tolower(line) ~ /certificate|signature|(^|[^0-9])429([^0-9]|$)|too many requests|permission denied|unauthorized|forbidden/) bad = 1
 }
 END { exit !(transient && !bad) }
