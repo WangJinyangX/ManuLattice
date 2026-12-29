@@ -39,6 +39,23 @@ def measured_usage(body: dict, model: str, tariff: Tariff | None) -> dict | None
     return measured
 
 
+def guidance_scope(package: Input) -> dict[str, str]:
+    """Describe only already-declared system facts; never calculate stock or infer omissions."""
+    scope: dict[str, str] = {}
+    if package.scenario == "QUALITY" and any(fact.id.startswith("shipment-") for fact in package.facts):
+        incomplete = any(fact.id == "impact-incomplete" for fact in package.facts)
+        scope["shipmentDetails"] = ("partial_displayed_not_sent_to_guidance" if incomplete
+                                    else "displayed_trace_records")
+    if package.scenario == "DELIVERY" and not package.truncated and any(
+        fact.id == "delivery-state"
+        and "全部 0 个开放非返工执行批" in fact.text
+        and "工序明细取 0/0 个开放批" in fact.text
+        for fact in package.facts
+    ):
+        scope["openExecutionDetail"] = "no_open_execution_batches"
+    return scope
+
+
 async def review(client: httpx.AsyncClient, endpoint: str, model: str, package: Input, tariff: Tariff | None) -> dict:
     incomplete_impact = any(fact.id == "impact-incomplete" for fact in package.facts)
     guidance_facts = [fact for fact in package.facts if not (incomplete_impact and fact.id.startswith("shipment-"))]
@@ -59,6 +76,10 @@ async def review(client: httpx.AsyncClient, endpoint: str, model: str, package: 
                   for fact in guidance_facts],
         "references": {alias: evidence.excerpt for alias, evidence in references.items()},
     }
+    actual_scope = guidance_scope(package)
+    if actual_scope:
+        model_input["evidenceScope"] = actual_scope
+
     observation_schema = {
         "type": "object",
         "properties": {
@@ -81,6 +102,12 @@ async def review(client: httpx.AsyncClient, endpoint: str, model: str, package: 
     prompt = SYSTEM
     if incomplete_impact:
         prompt += "完整影响范围缺失。建议人工打开完整追溯记录核对，不推断发货编号、边界或总量。"
+    if actual_scope.get("shipmentDetails") == "displayed_trace_records":
+        prompt += "已列明的发货记录属于本次追溯；离库不等于脱离追溯范围。可核实去向、签收和批次关联，不能将发货或离库当作移出追溯范围。"
+    elif actual_scope.get("shipmentDetails") == "partial_displayed_not_sent_to_guidance":
+        prompt += "调查结果已展示部分发货明细，指导输入特意不传这些编号和数量。不能描述为没有发货明细或仅有批次状态与库存；仍不可推断完整范围和总量。"
+    if actual_scope.get("openExecutionDetail") == "no_open_execution_batches":
+        prompt += "全量计算已明确开放非返工执行批为 0，明细 0/0 表示没有开放执行批，不是截断。不可将不存在的被截断或未展示批次列为现有计算缺口；可人工计划未来新批。"
     payload = {
         "model": model,
         "messages": [

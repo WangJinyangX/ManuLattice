@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { releaseScratch } from '../../scripts/verification-resources.mjs'
-import { journalAttempt, validateCoverage, validateReusableBaseline, localSessionReadiness } from './agent-eval.mjs'
+import { journalAttempt, validateCoverage, validateReusableBaseline, localSessionReadiness, affectedGuidanceCases, validateSettledLiveJournal } from './agent-eval.mjs'
 
 const expectedProfiles = ['facts-only', 'gpt-5.4-mini-2026-03-17', 'gpt-5.4-2026-03-05']
 const run = { corpus: 'manulattice-agent-eval-v2', expectedProfiles }
@@ -146,4 +146,34 @@ test('reuse only exact complete synthetic journal, reject previous live attempt 
   assert.throws(()=>validateReusableBaseline(prior,current,baseline.slice(1),events))
   assert.throws(()=>validateReusableBaseline(prior,current,baseline,events.with(1,{...events[1],usage:{...usage,inputTokens:199}})))
   assert.throws(()=>validateReusableBaseline(prior,current,baseline,events.with(2,{...events[2],assertionsPassed:false})))
+})
+
+
+test('targeted comparison only accepts every repeat of all guidance-affected facts and never counts as full evaluation',()=>{
+  const ids=['D01','D04','D07','D08','D09','Q01','Q03','Q06']
+  const completeBaseline=[...rows.filter(row=>row.profile==='facts-only'),{profile:'facts-only',caseId:'D12',scenario:'DELIVERY',iteration:1,reviewId:'baseline-D12'}]
+    .map(row=>({...row,result:{...row.result,truncated:false,facts:ids.includes(row.caseId)?
+      (row.scenario==='QUALITY'?[{id:'shipment-a',text:'发货有据'}]:[{id:'delivery-state',text:'全部 0 个开放非返工执行批，工序明细取 0/0 个开放批'}]):[]}}))
+  const live=rows.filter(row=>row.profile!=='facts-only'&&ids.includes(row.caseId))
+  assert.equal(live.length,48)
+  const scoped={corpus:'manulattice-agent-eval-v3',expectedProfiles,baselineReuse:{previousProject:'prior'},targetedRegression:{caseIds:ids}}
+  assert.deepEqual(affectedGuidanceCases(completeBaseline),ids)
+  assert.equal(validateCoverage(scoped,[...completeBaseline,...live]),true)
+  assert.equal(validateCoverage({...scoped,targetedRegression:undefined},[...completeBaseline,...live]),false)
+  assert.equal(validateCoverage(scoped,[...completeBaseline,...live.slice(0,-1)]),false)
+  assert.throws(()=>validateCoverage({...scoped,targetedRegression:{caseIds:ids.slice(1)}},[...completeBaseline,...live]),/scope/)
+})
+
+test('prior live journal rejects unresolved, rejected, duplicated or wrong model results',()=>{
+  const actual=rows.filter(row=>row.profile!=='facts-only').slice(0,2).map((row,n)=>({
+    ...row,status:200,failures:[],result:{status:'COMPLETED',model:row.profile,investigationId:'id-'+n,usageState:'MEASURED',usage:{inputTokens:20}}}))
+  const events=actual.flatMap((row,n)=>{
+    const key={attemptId:'a-'+n,profile:row.profile,caseId:row.caseId,scenario:row.scenario,iteration:row.iteration}
+    return [{...key,event:'STARTED'},{...key,event:'APPLICATION_REPLIED',model:row.profile,status:200,applicationStatus:'COMPLETED',
+      investigationId:row.result.investigationId,usageState:'MEASURED',usage:row.result.usage},{...key,event:'OBSERVED',reviewId:row.reviewId,assertionsPassed:true}]
+  })
+  assert.doesNotThrow(()=>validateSettledLiveJournal(actual,events))
+  assert.throws(()=>validateSettledLiveJournal(actual,events.slice(0,-1)))
+  assert.throws(()=>validateSettledLiveJournal(actual,events.with(1,{...events[1],model:'wrong'})))
+  assert.throws(()=>validateSettledLiveJournal(actual,events.with(1,{...events[1],usageState:'UNKNOWN'})))
 })

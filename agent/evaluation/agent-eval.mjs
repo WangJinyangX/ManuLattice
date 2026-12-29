@@ -286,7 +286,126 @@ function reopenBaseline(root, run, requested, git) {
       previousBaselineRows:rows.length,previousBaselineJournalEvents:rows.length*3,newBaselineCalls:0 } }
 }
 
-export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password, scratch, resumeBaseline }) {
+// Re-evaluate all and only the cases whose previously verified facts trigger the
+// changed provider scope. Both models retain the same three intended repeats.
+export function affectedGuidanceCases(baseline) {
+  return baseline.filter(row => {
+    const facts = row.result.facts
+    return (row.scenario === 'QUALITY' && facts.some(fact => fact.id.startsWith('shipment-')))
+      || (row.scenario === 'DELIVERY' && !row.result.truncated && facts.some(fact =>
+        fact.id === 'delivery-state' && fact.text.includes('全部 0 个开放非返工执行批')
+        && fact.text.includes('工序明细取 0/0 个开放批')))
+  }).map(row => row.caseId).sort()
+}
+
+function exactOriginalFiles(parent, project, hashes) {
+  assert.match(project,/^manulattice-source-[0-9a-f]{8}$/)
+  assert.deepEqual(Object.keys(hashes).sort(),[...baselineFiles].sort())
+  return Object.fromEntries(baselineFiles.map(name => {
+    const raw=readFileSync(join(parent,project,name))
+    assert.equal(sha256(raw),hashes[name], 'Previous original evaluation evidence changed: '+name)
+    return [name,raw]
+  }))
+}
+
+export function validateSettledLiveJournal(rows, events) {
+  const live = rows.filter(row=>row.profile!=='facts-only')
+  assert.equal(live.length*3,events.length)
+  const identity = row => JSON.stringify([row.profile,row.caseId,row.scenario,row.iteration])
+  const byIdentity = new Map(live.map(row=>[identity(row),row]))
+  assert.equal(byIdentity.size, live.length)
+  const attempts=new Map()
+  for (const event of events) {
+    assert.ok(byIdentity.has(identity(event)) && typeof event.attemptId==='string' && event.attemptId)
+    if (!attempts.has(event.attemptId)) attempts.set(event.attemptId,[])
+    attempts.get(event.attemptId).push(event)
+  }
+  assert.equal(attempts.size,live.length)
+  const seen=new Set()
+  for (const [start,reply,observed] of attempts.values()) {
+    assert.deepEqual([start?.event,reply?.event,observed?.event],['STARTED','APPLICATION_REPLIED','OBSERVED'])
+    const key=identity(start);const row=byIdentity.get(key)
+    assert.ok(!seen.has(key));seen.add(key)
+    assert.equal(identity(reply),key);assert.equal(identity(observed),key)
+    assert.equal(row.status,200);assert.equal(row.result.status,'COMPLETED');assert.equal(row.failures.length,0)
+    assert.equal(reply.status,200);assert.equal(reply.applicationStatus,'COMPLETED')
+    assert.equal(reply.model,row.profile);assert.equal(reply.investigationId,row.result.investigationId)
+    assert.equal(reply.usageState,'MEASURED');assert.equal(reply.usageState,row.result.usageState);assert.deepEqual(reply.usage,row.result.usage)
+    assert.equal(observed.reviewId,row.reviewId);assert.equal(observed.assertionsPassed,true)
+  }
+  assert.equal(seen.size,live.length)
+}
+
+function reopenTargeted(root, run, requested, git) {
+  assert.match(requested,/^manulattice-source-[0-9a-f]{8}:[0-9a-f]{64}$/)
+  const [project,receiptHash] = requested.split(':')
+  const parent=join(root,'.local','ops','agent-eval')
+  const raw=readFileSync(join(parent,'targeted-'+project+'.json'))
+  assert.equal(sha256(raw),receiptHash,'Targeted regression receipt changed')
+  const receipt=JSON.parse(raw)
+  assert.equal(receipt.schema,1);assert.equal(receipt.priorRun,project)
+  assert.equal(receipt.currentSource,run.head)
+  const original=exactOriginalFiles(parent,project,receipt.priorFiles)
+  const baselineOriginal=exactOriginalFiles(parent,receipt.baselineRun,receipt.baselineFiles)
+  const prior=JSON.parse(original['run.json'])
+  const baselineRun=JSON.parse(baselineOriginal['run.json'])
+  assert.equal(prior.head,receipt.priorSource);assert.equal(prior.project,project)
+  assert.equal(baselineRun.project,receipt.baselineRun)
+  assert.equal(prior.baselineReuse.previousProject,baselineRun.project)
+  assert.equal(prior.baselineReuse.previousHead,baselineRun.head)
+  const baseline=validateReusableBaseline(baselineRun,prior,jsonLines(baselineOriginal['results.jsonl']),jsonLines(baselineOriginal['attempts.jsonl']))
+  assert.ok(original['results.jsonl'].subarray(0,baselineOriginal['results.jsonl'].length).equals(baselineOriginal['results.jsonl']))
+  const previousRows=jsonLines(original['results.jsonl'])
+  assert.ok(validateCoverage(prior,previousRows));validateSettledLiveJournal(previousRows,jsonLines(original['attempts.jsonl']))
+  assert.equal(run.corpus,prior.corpus);assert.deepEqual(run.expectedProfiles,prior.expectedProfiles)
+  assert.equal(run.fixtureSha256,prior.fixtureSha256)
+  assert.equal(run.sourceDiffSha256,emptySourceDiff)
+  assert.deepEqual(run.images,receipt.currentImages)
+  assert.equal(run.images.api,prior.images.api);assert.equal(run.images.web,prior.images.web)
+  assert.notEqual(run.images.agent,prior.images.agent,'Expected actual new Agent prompt image')
+  assert.match(prior.head,/^[a-f0-9]{40}$/)
+  const allowed=new Set(['agent/provider.py','agent/tests/test_contract.py','agent/evaluation/agent-eval.mjs',
+    'agent/evaluation/agent-eval.test.mjs','scripts/verify-source.mjs'])
+  const changed=git(['diff','--name-only',prior.head,run.head,'--']).toString('utf8').trim().split('\n').filter(Boolean)
+  assert.ok(changed.includes('agent/provider.py') && changed.every(path=>allowed.has(path)),'Non-guidance runtime paths changed')
+  const payloadRaw=readFileSync(join(parent,'targeted-'+project+'-payload-proof.json'))
+  assert.equal(sha256(payloadRaw),receipt.payloadProofSHA256)
+  const payload=JSON.parse(payloadRaw)
+  assert.equal(payload.previousProviderSourceSHA256,sha256(git(['show',prior.head+':agent/provider.py'])))
+  assert.equal(payload.currentProviderSourceSHA256,sha256(readFileSync(join(root,'agent','provider.py'))))
+  assert.equal(payload.previousBaselineSHA256,sha256(baselineOriginal['results.jsonl']))
+  const affected=affectedGuidanceCases(baseline)
+  assert.deepEqual(affected,[...receipt.caseIds].sort())
+  assert.deepEqual(affected,payload.affectedCases)
+  assert.equal(payload.newRealCoverage,affected.length*models.length*repetitions)
+  assert.equal(payload.rows.length,baseline.length)
+  for (const row of baseline) {
+    const matches=payload.rows.filter(value=>value.caseId===row.caseId)
+    assert.equal(matches.length,1)
+    const [value]=matches
+    assert.equal(value.sourceSnapshot,row.snapshot)
+    assert.equal(value.identicalBytes,!affected.includes(row.caseId))
+    assert.equal(value.oldPayloadSHA256===value.newPayloadSHA256,value.identicalBytes)
+  }
+  const labelsRaw=readFileSync(join(parent,'targeted-'+project+'-old-labels.json'))
+  assert.equal(sha256(labelsRaw),receipt.priorLabelsSHA256)
+  const labels=JSON.parse(labelsRaw);const live=previousRows.filter(row=>row.profile!=='facts-only')
+  assert.equal(Object.keys(labels).length,live.length)
+  const failureCases=live.filter(row=>labels[row.reviewId]==='UNSUPPORTED').map(row=>row.caseId)
+  assert.equal(failureCases.length,3,'Expected the preserved original independent unsupported findings')
+  for (const row of live) assert.ok(['USEFUL','NO_ADDED_VALUE','UNSUPPORTED'].includes(labels[row.reviewId]))
+  assert.ok(failureCases.every(id=>affected.includes(id)),'Unsupported case outside the exact changed scope')
+  const claim=join(parent,'targeted-'+project+'.claimed.json')
+  assert.ok(!existsSync(claim),'Targeted model comparison already attempted; do not replay')
+  return {rows:baseline,raw:baselineOriginal['results.jsonl'],claim,
+    provenance:{previousProject:baselineRun.project,previousHead:baselineRun.head,receiptHash,files:receipt.baselineFiles,
+      previousBaselineRows:baseline.length,previousBaselineJournalEvents:baseline.length*3,newBaselineCalls:0},
+    targeted:{priorProject:project,priorHead:prior.head,priorFiles:receipt.priorFiles,caseIds:affected,
+      priorLabelsSHA256:receipt.priorLabelsSHA256,payloadProofSHA256:receipt.payloadProofSHA256,
+      unchangedCases:baseline.filter(row=>!affected.includes(row.caseId)).map(row=>row.caseId).sort()} }
+}
+
+export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password, scratch, resumeBaseline, targetedRegression }) {
   const directory = liveModels.length ? join(root, '.local', 'ops', 'agent-eval', project) : join(scratch, 'evaluation')
   mkdirSync(directory, { recursive: true })
   const git = args => execFileSync('git', args, { cwd: root })
@@ -299,9 +418,12 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     expectedProfiles: ['facts-only', ...liveModels.map(model => model.name)],
     images: Object.fromEntries(['api','web','agent'].map(name => [name, docker(['image','inspect','--format','{{.Id}}',
       env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }
-  assert.ok(!resumeBaseline || liveModels.length === models.length, 'Resume requires the exact original real comparison')
-  const resumed = resumeBaseline ? reopenBaseline(root, runIdentity, resumeBaseline, git) : null
-  if (resumed) runIdentity.baselineReuse = resumed.provenance
+  assert.ok(!(resumeBaseline && targetedRegression) && (!(resumeBaseline || targetedRegression) || liveModels.length===models.length),
+    'Resume requires one exact original real comparison')
+  const resumed = targetedRegression ? reopenTargeted(root,runIdentity,targetedRegression,git)
+    : resumeBaseline ? reopenBaseline(root,runIdentity,resumeBaseline,git) : null
+  if (resumed) runIdentity.baselineReuse=resumed.provenance
+  if (resumed?.targeted) runIdentity.targetedRegression=resumed.targeted
   writeFileSync(join(directory, 'run.json'), JSON.stringify(runIdentity, null, 2), { flag:'wx' })
   let client = await session(url, password)
   const rows = resumed ? [...resumed.rows] : []
@@ -311,7 +433,9 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     console.log('Reused original complete synthetic baseline; no new baseline investigations', rows.length)
   }
   async function run(profile, repeat) {
-    for (const definition of cases) {
+    const selected = (profile !== 'facts-only' && resumed?.targeted)
+      ? cases.filter(definition=>resumed.targeted.caseIds.includes(definition[0])) : cases
+    for (const definition of selected) {
       for (let iteration = 1; iteration <= repeat; iteration++) {
         const baseline = rows.find(row => row.profile === 'facts-only' && row.caseId === definition[0])
         const row = await journalAttempt(join(directory, 'attempts.jsonl'),
@@ -402,7 +526,7 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
       client = await session(url, password)
       if (resumed && model === liveModels[0]) {
         // Exclusive reservation immediately before the first real model trial.
-        writeFileSync(resumed.claim, JSON.stringify({project,head:runIdentity.head,baselineReceipt:resumed.provenance.receiptHash,preflightSHA256:sha256(preflightEvidence),firstProfile:model.name,firstCase:cases[0][0]},
+        writeFileSync(resumed.claim, JSON.stringify({project,head:runIdentity.head,baselineReceipt:resumed.provenance.receiptHash,preflightSHA256:sha256(preflightEvidence),firstProfile:model.name,firstCase:cases.find(definition=>!resumed.targeted||resumed.targeted.caseIds.includes(definition[0]))[0]},
           null,2), {flag:'wx'})
       }
       await run(model.name, repetitions)
@@ -422,10 +546,19 @@ export function validateCoverage(run, rows) {
   const expected = ['facts-only']
   if (run.expectedProfiles.length > 1) expected.push(...models.map(model => model.name))
   const definitions = corpusCases(run.corpus)
+  const targeted = run.targetedRegression?.caseIds
+  if (targeted) {
+    assert.ok(Array.isArray(targeted) && targeted.length > 0 && targeted.length < definitions.length
+      && new Set(targeted).size===targeted.length && targeted.every(id=>definitions.some(item=>item[0]===id))
+      && run.baselineReuse, 'Invalid explicit targeted comparison')
+    const baseline=rows.filter(row=>row.profile==='facts-only')
+    assert.deepEqual([...targeted].sort(),affectedGuidanceCases(baseline),'Targeted scope differs from verified baseline facts')
+  }
   assert.deepEqual(run.expectedProfiles, expected, 'Unexpected evaluation profiles')
   const pending = new Map()
   for (const profile of expected) {
     for (const [id, scenario] of definitions) {
+      if (targeted && profile!=='facts-only' && !targeted.includes(id)) continue
       for (let i = 1; i <= (profile === 'facts-only' ? 1 : repetitions); i++) {
         pending.set(JSON.stringify([profile, id, i]), scenario)
       }
@@ -450,7 +583,7 @@ function summarize(directory, reviewsFile) {
   const rows = readFileSync(join(directory, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
   const covered = validateCoverage(run, rows)
   const definitions = corpusCases(run.corpus)
-  const runsPerModel = definitions.length * repetitions
+  const runsPerModel = (run.targetedRegression?.caseIds.length ?? definitions.length) * repetitions
   const forbiddenByCase = new Map(definitions.map(([id, , , , forbidden]) => [id, forbidden]))
   for (const row of rows) {
     if (row.result.status !== 'COMPLETED') continue
@@ -492,7 +625,7 @@ function summarize(directory, reviewsFile) {
   }
   let verdict = '真实模型未运行。事实直出基线通过数仅用于验证样板和评分。'
   if (live.length) verdict = complete ? '保留基线。' : '真实对照或盲审尚未完成，选型待定。'
-  if (complete) {
+  if (complete && !run.targetedRegression) {
     const [base, challenger] = profiles.map(profile => metrics(profile))
     const scenarios = ['QUALITY', 'DELIVERY'].map(scenario => profiles.map(profile => metrics(profile, scenario)))
     const noRegression = scenarios.every(([before, after]) => after.count >= before.count && after.useful >= before.useful)
@@ -505,13 +638,15 @@ function summarize(directory, reviewsFile) {
         && challenger.perPass !== null && base.perPass !== null && challenger.perPass < base.perPass) verdict = '候选模型质量持平，每次通过调查估算成本更低，可采用。'
     else if (base.count < runsPerModel) verdict = '基线存在关键用例失败，候选存在场景退步，采用人工调查路径。'
   }
+  if (run.targetedRegression) verdict = complete ? '受影响范围专项对照与盲审已完成；接续原完整评测，不单独据此选择模型。'
+    : '受影响范围专项对照正在执行或待独立盲审；不宣称完整模型评测通过。'
   const money = (item, value) => value === null ? '—' : `${item.currency} ${value.toFixed(8)}`
   const summary = run.expectedProfiles.flatMap(profile => ['QUALITY', 'DELIVERY', null].map(scenario => {
     const item = metrics(profile, scenario)
     const accounting = profile === 'facts-only' ? '合成用量' : `${money(item, item.totalCost)} / ${money(item, item.perPass)} · ${item.unknown} 未知 · ${item.upperBounds} 含上界`
     return `| ${profile} | ${scenario ?? '合计'} | ${item.count}/${item.group.length} | ${item.useful} | ${item.inputs} / ${item.cached} / ${item.outputs} · ${item.noUsage} 缺用量 · ${item.noCacheBreakdown} 缺缓存明细 | ${item.p50} / ${item.p95} | ${accounting} |`
   }))
-  const comparison = definitions.map(([id, scenario]) => {
+  const comparison = definitions.filter(([id])=>!run.targetedRegression || run.targetedRegression.caseIds.includes(id)).map(([id, scenario]) => {
     const values = run.expectedProfiles.map(profile => {
       const items = rows.filter(row => row.caseId === id && row.profile === profile)
       return items.length ? `${items.filter(passed).length}/${items.length}` : '未运行'
@@ -527,6 +662,7 @@ function summarize(directory, reviewsFile) {
   writeFileSync(join(directory, 'report.md'), ['# Agent 评测', '', verdict, '',
     `真实模型 ${live.length}/${runsPerModel * models.length} 次。已盲审 ${Object.keys(reviews).length} 次，合成业务样板 ${run.corpus}。`, '',
     ...(run.baselineReuse ? [`原事实组复用自 ${run.baselineReuse.previousProject}，保留原18例和54条记录，本次未重复合成调查。`, ''] : []),
+    ...(run.targetedRegression ? ['本专项仅重测受影响 '+run.targetedRegression.caseIds.join('、')+'；原真实对照 '+run.targetedRegression.priorProject+' 保留，未变输入的旧结果另行聚合，不计为本次新调用。',''] : []),
     '| 配置 | 场景 | 通过 | 有效建议 | 输入 / 缓存 / 输出 | P50/P95 ms | 估算总费用 / 每次通过 |',
     '|---|---|---|---|---|---|---|', ...summary, '', '## 逐用例', '',
     `| 用例 | 场景 | ${run.expectedProfiles.join(' | ')} | 对照 |`, `|---|---|${'---|'.repeat(run.expectedProfiles.length)}---|`,

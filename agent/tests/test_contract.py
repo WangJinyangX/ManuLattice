@@ -66,6 +66,7 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("tools", request)
         self.assertNotIn("max_completion_tokens", request)
         self.assertFalse(request["store"])
+        self.assertEqual(request["messages"][0]["content"], provider.SYSTEM)
         supplied = json.loads(request["messages"][1]["content"])
         self.assertEqual(supplied, {
             "scenario": "DELIVERY", "truncated": False,
@@ -101,6 +102,49 @@ class ContractTest(unittest.IsolatedAsyncioTestCase):
         request = json.loads(self.calls[0].content)
         self.assertNotIn("SH-10", request["messages"][1]["content"])
         self.assertIn("完整影响范围缺失", request["messages"][0]["content"])
+        supplied=json.loads(request["messages"][1]["content"])
+        self.assertEqual(supplied["evidenceScope"], {"shipmentDetails":"partial_displayed_not_sent_to_guidance"})
+        self.assertIn("已展示部分发货明细", request["messages"][0]["content"])
+        self.assertIn("不能描述为没有发货明细", request["messages"][0]["content"])
+
+    async def test_visible_shipments_are_in_trace_even_after_dispatch(self):
+        source = {"sourceId":"source","version":"1","excerpt":"发货 SH-8 包含相关产品 25 件。"}
+        package = {"scenario":"QUALITY","truncated":False,"evidence":[source],"facts":[
+            {"id":"shipment-record","text":source["excerpt"],"sourceIds":["source"]}]}
+        response = await self.client.post("/investigate",headers=self.headers,json=package)
+        self.assertEqual(response.json()["status"],"COMPLETED")
+        self.assertEqual(response.json()["decision"]["factIds"],["shipment-record"])
+        request=json.loads(self.calls[0].content)
+        supplied=json.loads(request["messages"][1]["content"])
+        self.assertEqual(supplied["evidenceScope"],{"shipmentDetails":"displayed_trace_records"})
+        self.assertIn("离库不等于脱离追溯范围",request["messages"][0]["content"])
+        self.assertIn("SH-8",request["messages"][1]["content"])
+
+    async def test_known_zero_open_batches_are_not_truncated_scope(self):
+        state = "原料需求计算覆盖未分配额度 40 和全部 0 个开放非返工执行批，共核算 1 种原料。工序明细取 0/0 个开放批。"
+        package = {**self.input,"facts":[{"id":"delivery-state","text":state,"sourceIds":["source"]}]}
+        response=await self.client.post("/investigate",headers=self.headers,json=package)
+        self.assertEqual(response.json()["status"],"COMPLETED")
+        request=json.loads(self.calls[-1].content)
+        supplied=json.loads(request["messages"][1]["content"])
+        self.assertEqual(supplied["evidenceScope"],{"openExecutionDetail":"no_open_execution_batches"})
+        self.assertIn("0/0 表示没有开放执行批，不是截断",request["messages"][0]["content"])
+        for different in (
+            {**package,"truncated":True},
+            {**package,"facts":[{"id":"attachment-note","text":state,"sourceIds":["source"]}]},
+            {**package,"facts":[{"id":"delivery-state","text":state.replace("全部 0","全部 31").replace("0/0","30/31"),"sourceIds":["source"]}]},
+        ):
+            await self.client.post("/investigate",headers=self.headers,json=different)
+            request=json.loads(self.calls[-1].content)
+            self.assertNotIn("evidenceScope",json.loads(request["messages"][1]["content"]))
+
+    async def test_incomplete_scope_without_shipments_does_not_invent_details(self):
+        package={"scenario":"QUALITY","truncated":True,"evidence":self.input["evidence"],"facts":[
+            {"id":"impact-incomplete","text":"完整影响数量未知。","sourceIds":["source"]}]}
+        self.assertEqual((await self.client.post("/investigate",headers=self.headers,json=package)).json()["status"],"COMPLETED")
+        request=json.loads(self.calls[0].content)
+        self.assertNotIn("evidenceScope",json.loads(request["messages"][1]["content"]))
+        self.assertIn("完整影响范围缺失",request["messages"][0]["content"])
 
     async def test_timeout_is_terminal_without_retry(self):
         async def delayed(_request):
