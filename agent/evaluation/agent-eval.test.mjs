@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { releaseScratch } from '../../scripts/verification-resources.mjs'
-import { journalAttempt, validateCoverage } from './agent-eval.mjs'
+import { journalAttempt, validateCoverage, validateReusableBaseline, localSessionReadiness } from './agent-eval.mjs'
 
 const expectedProfiles = ['facts-only', 'gpt-5.4-mini-2026-03-17', 'gpt-5.4-2026-03-05']
 const run = { corpus: 'manulattice-agent-eval-v2', expectedProfiles }
@@ -105,4 +105,45 @@ test('settled attempts and uncertain or rejected writes stay distinguishable wit
     assert.equal(rows[6].usageState,'UNKNOWN')
     assert.equal(rows[7].assertionsPassed,false)
   } finally { releaseScratch(directory) }
+})
+
+
+test('bounded local GET readiness only retries known connection reset and never retries response/auth or unknown', async () => {
+  const reset = code => Object.assign(new Error('transport'), { cause: { code } })
+  const pauses = []; let attempts = 0
+  const response = await localSessionReadiness('http://127.0.0.1:4567',async () => {
+    attempts++; if(attempts < 3) throw reset('ECONNRESET'); return { status:200 }
+  }, async ms=>pauses.push(ms))
+  assert.equal(response.status,200); assert.equal(attempts,3); assert.deepEqual(pauses,[250,500])
+  attempts=0; const auth=await localSessionReadiness('http://127.0.0.1:4567',async()=>{attempts++;return {status:401}},async()=>assert.fail())
+  assert.equal(auth.status,401);assert.equal(attempts,1)
+  await assert.rejects(localSessionReadiness('https://example.invalid',async()=>assert.fail()),/loopback/)
+  attempts=0;await assert.rejects(localSessionReadiness('http://127.0.0.1:4567',async()=>{attempts++;throw reset('ENOTFOUND')},async()=>assert.fail()))
+  assert.equal(attempts,1)
+  attempts=0;await assert.rejects(localSessionReadiness('http://127.0.0.1:4567',async()=>{attempts++;throw reset('ECONNREFUSED')},async()=>{}))
+  assert.equal(attempts,4)
+})
+
+test('reuse only exact complete synthetic journal, reject previous live attempt or changed scope', () => {
+  const empty='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+  const prior={corpus:'manulattice-agent-eval-v3',expectedProfiles,sourceDiffSha256:empty,fixtureSha256:'a'.repeat(64),images:{api:'a',web:'b',agent:'c'}}
+  const current=structuredClone(prior)
+  const usage={inputTokens:200,outputTokens:55,cachedInputTokens:null,estimate:{amount:0.00062,kind:'UNCACHED_UPPER_BOUND',tariff:{currency:'USD'}}}
+  const baseline=[...rows.filter(row=>row.profile==='facts-only'),{profile:'facts-only',caseId:'D12',scenario:'DELIVERY',iteration:1}].map((row,index)=>({
+    ...row,reviewId:'review-'+index,status:200,failures:[],snapshot:'a'.repeat(64),
+    result:{status:'COMPLETED',model:'synthetic-model',usageState:'MEASURED',usage,investigationId:'original-'+index}
+  }))
+  const events=baseline.flatMap((row,index)=>{
+    const identity={attemptId:'attempt-'+index,caseId:row.caseId,scenario:row.scenario,profile:'facts-only',iteration:1}
+    return [{...identity,event:'STARTED'},{...identity,event:'APPLICATION_REPLIED',status:200,applicationStatus:'COMPLETED',
+      investigationId:row.result.investigationId,model:'synthetic-model',usageState:'MEASURED',usage},
+    {...identity,event:'OBSERVED',reviewId:row.reviewId,assertionsPassed:true}]
+  })
+  assert.deepEqual(validateReusableBaseline(prior,current,baseline,events),baseline)
+  assert.throws(()=>validateReusableBaseline(prior,current,baseline,[...events,{profile:'gpt-5.4-mini-2026-03-17',event:'STARTED'}]),/Previous model attempt/)
+  assert.throws(()=>validateReusableBaseline(prior,{...current,images:{...current.images,api:'different'}},baseline,events),/images/)
+  assert.throws(()=>validateReusableBaseline(prior,{...current,fixtureSha256:'other'},baseline,events),/fixture/)
+  assert.throws(()=>validateReusableBaseline(prior,current,baseline.slice(1),events))
+  assert.throws(()=>validateReusableBaseline(prior,current,baseline,events.with(1,{...events[1],usage:{...usage,inputTokens:199}})))
+  assert.throws(()=>validateReusableBaseline(prior,current,baseline,events.with(2,{...events[2],assertionsPassed:false})))
 })

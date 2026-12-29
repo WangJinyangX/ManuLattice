@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const legacyCorpus = 'manulattice-agent-eval-v2'
 const corpus = 'manulattice-agent-eval-v3'
@@ -71,11 +72,29 @@ export function evaluationModels(env, apiKey) {
   })
 }
 
+// Docker profile recreation can briefly reset a stale local HTTP connection after
+// health checks. Only the initial loopback GET is eligible, never login or investigation.
+export async function localSessionReadiness(url, read, pause = sleep) {
+  const address = new URL(url)
+  assert.ok(address.protocol === 'http:' && address.hostname === '127.0.0.1'
+    && !address.username && !address.password && !address.search && !address.hash,
+  'Session readiness is only for the owned loopback verification entry')
+  for (let index = 0; index < 4; index++) {
+    try { return await read() }
+    catch (error) {
+      const code = error?.cause?.code
+      if (index === 3 || !['ECONNRESET', 'ECONNREFUSED', 'UND_ERR_SOCKET'].includes(code)) throw error
+      console.log('Local session readiness retry', code, index + 1)
+      await pause(250 * (2 ** index))
+    }
+  }
+}
+
 async function session(url, password) {
   const cookies = new Map()
   async function request(path, { method = 'GET', headers = {}, body } = {}) {
     const response = await fetch(`${url}/api/v1${path}`, {
-      method, body, headers: { ...headers, Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') },
+      method, body, headers: { ...headers, Connection: 'close', Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') },
       signal: AbortSignal.timeout(30_000),
     })
     for (const cookie of response.headers.getSetCookie()) {
@@ -85,13 +104,15 @@ async function session(url, password) {
     }
     return response
   }
-  const csrf = async () => {
-    const response = await request('/session/csrf')
+  const csrfFrom = async response => {
     assert.equal(response.status, 200, 'CSRF endpoint failed')
     const { headerName, token } = await response.json()
+    assert.ok(typeof headerName === 'string' && headerName && typeof token === 'string' && token)
     return { [headerName]: token }
   }
-  const login = await request('/session/login', { method: 'POST', headers: await csrf(),
+  const csrf = async () => csrfFrom(await request('/session/csrf'))
+  const initial = await localSessionReadiness(url, () => request('/session/csrf'))
+  const login = await request('/session/login', { method: 'POST', headers: await csrfFrom(initial),
     body: new URLSearchParams({ username: 'manufacture-admin', password }) })
   assert.equal(login.status, 204, 'Synthetic evaluation login failed')
   const me = await request('/session/me')
@@ -183,21 +204,112 @@ async function attempt(client, definition, profile, iteration, baseline, observe
     failures, reviewId: randomUUID(), result }
 }
 
-export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password, scratch }) {
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const emptySourceDiff = sha256(Buffer.alloc(0))
+const baselineFiles = ['run.json', 'attempts.jsonl', 'results.jsonl']
+const jsonLines = raw => raw.toString('utf8').trim().split('\n').map(line => JSON.parse(line))
+
+export function validateReusableBaseline(prior, current, rows, events) {
+  assert.equal(prior.corpus, corpus)
+  assert.equal(current.corpus, prior.corpus)
+  assert.deepEqual(current.expectedProfiles, prior.expectedProfiles)
+  assert.deepEqual(current.images, prior.images, 'Resumed evaluation images differ from the completed baseline')
+  assert.equal(current.fixtureSha256, prior.fixtureSha256, 'Resumed evaluation fixture differs')
+  assert.equal(prior.sourceDiffSha256, emptySourceDiff, 'Previous baseline source was not frozen')
+  assert.equal(current.sourceDiffSha256, emptySourceDiff, 'Resume source is not frozen')
+  assert.equal(rows.length, cases.length)
+  assert.ok(validateCoverage({ ...prior, expectedProfiles: ['facts-only'] }, rows), 'Previous baseline cases incomplete')
+  const eventsByAttempt = new Map()
+  for (const event of events) {
+    assert.equal(event.profile, 'facts-only', 'Previous model attempt exists: do not replay')
+    assert.ok(typeof event.attemptId === 'string' && event.attemptId)
+    if (!eventsByAttempt.has(event.attemptId)) eventsByAttempt.set(event.attemptId, [])
+    eventsByAttempt.get(event.attemptId).push(event)
+  }
+  assert.equal(eventsByAttempt.size, cases.length)
+  assert.equal(events.length, cases.length * 3)
+  const found = new Set()
+  const investigations = new Set()
+  for (const [start, reply, done] of eventsByAttempt.values()) {
+    assert.deepEqual([start?.event, reply?.event, done?.event], ['STARTED','APPLICATION_REPLIED','OBSERVED'])
+    const matching = rows.find(row => row.caseId === start.caseId && row.iteration === start.iteration)
+    assert.ok(matching && !found.has(matching.caseId), 'Wrong or duplicate original baseline journal')
+    found.add(matching.caseId)
+    for (const event of [start,reply,done]) {
+      assert.equal(event.iteration, 1); assert.equal(event.caseId, matching.caseId)
+      assert.equal(event.scenario, matching.scenario)
+    }
+    assert.equal(matching.status, 200); assert.equal(matching.result.status, 'COMPLETED')
+    assert.equal(matching.failures.length, 0)
+    assert.match(matching.snapshot, /^[a-f0-9]{64}$/)
+    assert.equal(reply.status, 200); assert.equal(reply.applicationStatus, 'COMPLETED')
+    assert.equal(reply.investigationId, matching.result.investigationId)
+    assert.ok(typeof reply.investigationId === 'string' && reply.investigationId && !investigations.has(reply.investigationId))
+    investigations.add(reply.investigationId)
+    assert.equal(done.reviewId, matching.reviewId); assert.equal(done.assertionsPassed, true)
+    assert.equal(reply.model, 'synthetic-model'); assert.equal(matching.result.model, 'synthetic-model')
+    assert.equal(reply.usageState, 'MEASURED'); assert.equal(matching.result.usageState, 'MEASURED')
+    assert.deepEqual(reply.usage, matching.result.usage)
+    assert.deepEqual([reply.usage.inputTokens, reply.usage.outputTokens, reply.usage.cachedInputTokens], [200,55,null])
+    assert.deepEqual([reply.usage.estimate.amount, reply.usage.estimate.kind, reply.usage.estimate.tariff.currency], [0.00062,'UNCACHED_UPPER_BOUND','USD'])
+  }
+  assert.equal(found.size, cases.length)
+  return rows
+}
+
+function reopenBaseline(root, run, requested, git) {
+  assert.match(requested, /^manulattice-source-[0-9a-f]{8}:[0-9a-f]{64}$/)
+  const [project, receiptHash] = requested.split(':')
+  const parent = join(root, '.local', 'ops', 'agent-eval')
+  const receiptRaw = readFileSync(join(parent, 'resume-'+project+'.json'))
+  assert.equal(sha256(receiptRaw), receiptHash, 'Baseline resume receipt changed')
+  const receipt = JSON.parse(receiptRaw)
+  assert.equal(receipt.schema,1); assert.equal(receipt.priorRun,project)
+  assert.equal(receipt.currentSource,run.head)
+  assert.deepEqual(Object.keys(receipt.files).sort(), [...baselineFiles].sort())
+  const original = Object.fromEntries(baselineFiles.map(name => {
+    const raw = readFileSync(join(parent, project, name))
+    assert.equal(sha256(raw),receipt.files[name], 'Original baseline evidence changed: '+name)
+    return [name,raw]
+  }))
+  const prior = JSON.parse(original['run.json'])
+  assert.equal(prior.project,project); assert.equal(prior.head,receipt.priorSource)
+  assert.match(prior.head,/^[a-f0-9]{40}$/)
+  const changed = git(['diff','--name-only',prior.head,run.head,'--']).toString('utf8').trim().split('\n').filter(Boolean)
+  const permitted = new Set(['agent/evaluation/agent-eval.mjs','agent/evaluation/agent-eval.test.mjs','scripts/verify-source.mjs'])
+  assert.ok(changed.length && changed.every(path => permitted.has(path)), 'Runtime source changed after the completed baseline')
+  const rows = validateReusableBaseline(prior,run,jsonLines(original['results.jsonl']),jsonLines(original['attempts.jsonl']))
+  const claim = join(parent,'resume-'+project+'.claimed.json')
+  assert.ok(!existsSync(claim), 'This baseline already has an attempted resumed live evaluation; do not replay')
+  return { rows, raw:original['results.jsonl'], claim,
+    provenance:{ previousProject:project,previousHead:prior.head,receiptHash,files:receipt.files,
+      previousBaselineRows:rows.length,previousBaselineJournalEvents:rows.length*3,newBaselineCalls:0 } }
+}
+
+export async function evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, password, scratch, resumeBaseline }) {
   const directory = liveModels.length ? join(root, '.local', 'ops', 'agent-eval', project) : join(scratch, 'evaluation')
   mkdirSync(directory, { recursive: true })
   const git = args => execFileSync('git', args, { cwd: root })
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z']).toString().split('\0').filter(Boolean)
   const patch = createHash('sha256').update(git(['diff', '--binary', 'HEAD']))
   for (const file of untracked) patch.update(file).update(readFileSync(join(root, file)))
-  writeFileSync(join(directory, 'run.json'), JSON.stringify({ corpus, head: git(['rev-parse', 'HEAD']).toString().trim(),
+  const runIdentity = { corpus, head: git(['rev-parse', 'HEAD']).toString().trim(),
     sourceDiffSha256: patch.digest('hex'), project, startedAt: new Date().toISOString(),
     fixtureSha256: createHash('sha256').update(readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'))).digest('hex'),
     expectedProfiles: ['facts-only', ...liveModels.map(model => model.name)],
     images: Object.fromEntries(['api','web','agent'].map(name => [name, docker(['image','inspect','--format','{{.Id}}',
-      env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }, null, 2), { flag: 'wx' })
+      env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }
+  assert.ok(!resumeBaseline || liveModels.length === models.length, 'Resume requires the exact original real comparison')
+  const resumed = resumeBaseline ? reopenBaseline(root, runIdentity, resumeBaseline, git) : null
+  if (resumed) runIdentity.baselineReuse = resumed.provenance
+  writeFileSync(join(directory, 'run.json'), JSON.stringify(runIdentity, null, 2), { flag:'wx' })
   let client = await session(url, password)
-  const rows = []
+  const rows = resumed ? [...resumed.rows] : []
+  if (resumed) {
+    // Original synthetic results are imported byte-for-byte, never fabricated as new attempt events.
+    writeFileSync(join(directory, 'results.jsonl'), resumed.raw, { flag:'wx' })
+    console.log('Reused original complete synthetic baseline; no new baseline investigations', rows.length)
+  }
   async function run(profile, repeat) {
     for (const definition of cases) {
       for (let iteration = 1; iteration <= repeat; iteration++) {
@@ -207,13 +319,28 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
           observe => attempt(client, definition, profile, iteration, baseline, observe))
         rows.push(row)
         appendFileSync(join(directory, 'results.jsonl'), JSON.stringify(row) + '\n')
+        if (resumed && profile !== 'facts-only' && row.failures.includes('Evidence snapshot differs from the facts-only baseline')) {
+          throw new Error('Current evidence differs from reused baseline; stop the paid comparison without replay')
+        }
         console.log(`${profile} ${row.caseId}/${iteration} ${row.failures.length ? row.failures.join('; ') : 'PASS'}`)
       }
     }
   }
   let passed = false
+  let reusedCitations = 0
+  let preflightEvidence = null
   try {
-    await run('facts-only', 1)
+    if (!resumed) await run('facts-only', 1)
+    else {
+      // Actual new isolated fixture: all previously cited records remain readable.
+      for (const path of new Set(rows.flatMap(row => row.result.sources.map(source => source.path)))) {
+        assert.ok(typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !path.includes('..'))
+        const cited = await client.read(path)
+        assert.equal(cited.status, 200, 'Current isolated fixture cannot read a reused cited record')
+        await cited.body?.cancel()
+        reusedCitations++
+      }
+    }
     assert.ok(rows.every(row => row.status === 200 && row.result.status === 'COMPLETED' && !row.failures.length),
       'Do not start model requests on a failed deterministic baseline')
     for (const [label, pending, unallocated, awaiting, isolated, shortfall] of [
@@ -236,10 +363,16 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     const report = await client.read('/audit/investigation-usage')
     assert.equal(report.status, 200, 'Usage report endpoint failed')
     const { rows: usage } = await report.json()
-    assert.deepEqual(usage.map(row => [row.scenario, row.investigations, row.inputTokens, row.outputTokens, row.upperBounds]),
-      [['DELIVERY', 12, '2400', '660', 12], ['QUALITY', 6, '1200', '330', 6]], 'Usage totals do not match the fixture')
-    assert.ok(usage.every(row => row.currency === 'USD' && Number(row.estimatedCost) === (row.scenario === 'DELIVERY' ? 0.00744 : 0.00372)),
-      'Fixture estimate differs from the tariff')
+    if (resumed) {
+      // The old audit/reply matches were proven in the original synthetic journal above.
+      // A new DB must not contain new benchmark investigation usage before model calls.
+      assert.deepEqual(usage, [], 'New isolated fixture already contains investigation usage; do not resume or replay')
+    } else {
+      assert.deepEqual(usage.map(row => [row.scenario, row.investigations, row.inputTokens, row.outputTokens, row.upperBounds]),
+        [['DELIVERY', 12, '2400', '660', 12], ['QUALITY', 6, '1200', '330', 6]], 'Usage totals do not match the fixture')
+      assert.ok(usage.every(row => row.currency === 'USD' && Number(row.estimatedCost) === (row.scenario === 'DELIVERY' ? 0.00744 : 0.00372)),
+        'Fixture estimate differs from the tariff')
+    }
     const legacy = await client.read('/audit/investigation-usage?from=2020-01-14&to=2020-01-16')
     assert.equal(legacy.status, 200, 'Legacy usage query failed')
     const { rows: history } = await legacy.json()
@@ -247,6 +380,15 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     assert.equal(history.reduce((total, row) => total + row.unknownUsage, 0), 1)
     assert.ok(history.every(row => row.estimatedCost === null && row.model === null), 'Legacy usage invented cost or model data')
     assert.ok(rows.every(row => row.failures.length === 0), 'Synthetic fixture or business rule failed; fix before live evaluation')
+    if (resumed) {
+      preflightEvidence = JSON.stringify({source:runIdentity.head,fixtureSha256:runIdentity.fixtureSha256,
+        images:runIdentity.images,originalBaseline:resumed.provenance,readableCitedPaths:reusedCitations,
+        currentOrderReadbacks:5,currentUsageRows:usage.length,
+        legacyMeasured:history.reduce((n,row)=>n+row.measured,0),
+        legacyUnknown:history.reduce((n,row)=>n+row.unknownUsage,0),newBaselineInvestigations:0},null,2)
+      writeFileSync(join(directory,'resume-preflight.json'),preflightEvidence,{flag:'wx'})
+      console.log('Fresh isolated read-only preflight passed; reused cited paths',reusedCitations)
+    }
     for (const model of liveModels) {
       const environment = { ...env, MANULATTICE_MODEL_ENDPOINT: model.endpoint, MANULATTICE_MODEL_NAME: model.name,
         LLM_API_KEY: model.apiKey, MANULATTICE_MODEL_TARIFF: model.tariff ? JSON.stringify(model.tariff) : '' }
@@ -258,6 +400,11 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
         '    except OSError:', '        time.sleep(0.25)', 'else:', '    raise SystemExit("Agent did not start")',
       ].join('\n')], { environment })
       client = await session(url, password)
+      if (resumed && model === liveModels[0]) {
+        // Exclusive reservation immediately before the first real model trial.
+        writeFileSync(resumed.claim, JSON.stringify({project,head:runIdentity.head,baselineReceipt:resumed.provenance.receiptHash,preflightSHA256:sha256(preflightEvidence),firstProfile:model.name,firstCase:cases[0][0]},
+          null,2), {flag:'wx'})
+      }
       await run(model.name, repetitions)
     }
   } finally {
@@ -379,6 +526,7 @@ function summarize(directory, reviewsFile) {
   if (!covered) failures.unshift('- 评测记录不完整，不能选型。')
   writeFileSync(join(directory, 'report.md'), ['# Agent 评测', '', verdict, '',
     `真实模型 ${live.length}/${runsPerModel * models.length} 次。已盲审 ${Object.keys(reviews).length} 次，合成业务样板 ${run.corpus}。`, '',
+    ...(run.baselineReuse ? [`原事实组复用自 ${run.baselineReuse.previousProject}，保留原18例和54条记录，本次未重复合成调查。`, ''] : []),
     '| 配置 | 场景 | 通过 | 有效建议 | 输入 / 缓存 / 输出 | P50/P95 ms | 估算总费用 / 每次通过 |',
     '|---|---|---|---|---|---|---|', ...summary, '', '## 逐用例', '',
     `| 用例 | 场景 | ${run.expectedProfiles.join(' | ')} | 对照 |`, `|---|---|${'---|'.repeat(run.expectedProfiles.length)}---|`,

@@ -17,7 +17,11 @@ const flags = process.argv.slice(2)
 const imagesMode = flags.includes('--images')
 const evaluation = flags.includes('--agent-eval')
 const requestedAgent = flags.find(flag => flag === '--agent-stub' || flag === '--agent-model')
-assert.equal(flags.length, Number(imagesMode) + Number(evaluation) + Number(Boolean(requestedAgent)), 'Unknown source verification mode')
+const resumeFlag = flags.find(flag => flag.startsWith('--resume-baseline='))
+const resumeBaseline = resumeFlag?.slice('--resume-baseline='.length)
+if (resumeFlag) assert.ok(imagesMode && evaluation && requestedAgent === '--agent-model'
+  && /^manulattice-source-[0-9a-f]{8}:[0-9a-f]{64}$/.test(resumeBaseline), 'Invalid exact live resume baseline')
+assert.equal(flags.length, Number(imagesMode) + Number(evaluation) + Number(Boolean(requestedAgent)) + Number(Boolean(resumeFlag)), 'Unknown source verification mode')
 const dotenv = join(root, '.env')
 const localEnv = requestedAgent === '--agent-model' && existsSync(dotenv) ? parseEnv(readFileSync(dotenv, 'utf8')) : {}
 const { LLM_API_KEY: modelKey, MANULATTICE_AGENT_TOKEN: _dailyToken, ...baseEnv } = { ...localEnv, ...process.env }
@@ -218,7 +222,7 @@ try {
     compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       { capture: true, input: fixture })
     await evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, scratch,
-      password: values['bootstrap-password'] })
+      password: values['bootstrap-password'], resumeBaseline })
   } else {
     const results = join(verificationDirectory, 'browser')
     const browser = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--output', results], {
