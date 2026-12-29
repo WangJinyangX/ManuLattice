@@ -279,20 +279,34 @@ class ProductionIntegrationTest {
         receive(po,poLine,loc,2,"SCOPE-63","63");
         incoming("SCOPE-63","63","0");
         String work=command(planner,"/sales-lines/"+line+"/work-order",Map.of("version",2,"routeId",route));
-        // Independent ledger seeded via business commands, not the summary query:
-        // all 63 released units are reserved for specific runs; only run 31 lacks its unit.
+        // Allocate through the public API. Document numbers are text (RUN-100 sorts before
+        // RUN-99), so deliberately select the first 30 by the released caller's ordering
+        // when all 31 exist. The 31st display row is the only one left unreserved.
         String lot=rawLot("SCOPE-63");
+        var tenant=UUID.fromString(factory.substring(factory.lastIndexOf('/')+1));
+        var workId=UUID.fromString(work);
+        var ledger=new java.util.LinkedHashSet<UUID>();
+        var ledgerDb=new org.springframework.jdbc.core.JdbcTemplate(isolatedRuntimeSource());
+        UUID withheld=null;
         int reserved=0;
         for (int n=1;n<=64;n++) {
-            String run=execution(work,n,"1");
-            if(n!=31) {
-                command(warehouse,"/executions/"+run+"/reservations",Map.of("lines",
+            UUID run=UUID.fromString(execution(work,n,"1"));
+            assertThat(ledger.add(run)).isTrue();
+            List<UUID> toReserve=List.of();
+            if(n==31) {
+                var ordered=ledgerDb.queryForList("SELECT id FROM execution_batch WHERE factory_id=? AND work_order_id=? ORDER BY number,id",UUID.class,tenant,workId);
+                assertThat(ordered).containsExactlyInAnyOrderElementsOf(ledger);
+                withheld=ordered.get(30);
+                toReserve=ordered.subList(0,30);
+            } else if(n>31) toReserve=List.of(run);
+            for(UUID selected:toReserve) {
+                command(warehouse,"/executions/"+selected+"/reservations",Map.of("lines",
                         List.of(Map.of("lotId",lot,"locationId",loc,"quantity","1"))));
                 reserved++;
             }
             if(n!=29 && n!=30 && n!=31 && n!=64) continue;
             io.manulattice.investigation.DemandQueryProbe.verify(isolatedRuntimeSource(),isolatedOrderFulfillment(),
-                    UUID.fromString(factory.substring(factory.lastIndexOf('/')+1)),UUID.fromString(bom),UUID.fromString(work),n,reserved);
+                    tenant,UUID.fromString(bom),workId,n,reserved,withheld);
             long started=System.nanoTime();
             var answer=investigate(planner,"DELIVERY",line);
             long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);
