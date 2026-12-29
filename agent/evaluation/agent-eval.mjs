@@ -35,7 +35,7 @@ const legacyCases = [
 ]
 // Preserve the v2 contract and historical report denominators. The new case is additive.
 const cases = [...legacyCases, ['D12', 'DELIVERY', 'line-open-scope',
-  ['全部 31 个开放非返工执行批', '工序明细取 30/31', '缺料 31 件'], ['缺料 30 件'], ['line-open-scope'], true]]
+  ['全部 31 个开放非返工执行批', '工序明细取 30/31', '缺料 1 件'], ['缺料 0 件'], ['line-open-scope'], true]]
 function corpusCases(id) {
   assert.ok(id === legacyCorpus || id === corpus, 'Unknown evaluation corpus')
   return id === legacyCorpus ? legacyCases : cases
@@ -108,11 +108,34 @@ async function session(url, password) {
   }
 }
 
-async function attempt(client, definition, profile, iteration, baseline) {
+// Durable private evidence: STARTED alone does not prove the provider was reached or billed.
+// Persist the application reply before a citation/auth/audit assertion can reject the result.
+export async function journalAttempt(journal, identity, invoke) {
+  const attemptId = randomUUID()
+  const record = (event, detail = {}) => appendFileSync(journal, JSON.stringify({
+    attemptId, ...identity, at: new Date().toISOString(), event, ...detail,
+  }) + '\n', { flush: true })
+  record('STARTED')
+  try {
+    const row = await invoke((status, result) => record('APPLICATION_REPLIED', {
+      status, investigationId: result?.investigationId ?? null, applicationStatus: result?.status ?? null,
+      model: result?.model ?? null, usageState: result?.usageState ?? 'UNKNOWN', usage: result?.usage ?? null,
+    }))
+    record('OBSERVED', { reviewId: row.reviewId, assertionsPassed: row.failures.length === 0 })
+    return row
+  } catch (err) {
+    // Do not dump credentials or transport messages, retry or infer zero cost.
+    record('INTERRUPTED', { category: err?.code === 'ERR_ASSERTION' ? 'CONTRACT' : 'TRANSPORT_OR_READ' })
+    throw err
+  }
+}
+
+async function attempt(client, definition, profile, iteration, baseline, observe) {
   const [caseId, scenario, target, necessary, forbidden, sources, truncated = false] = definition
   const started = performance.now()
   const response = await client.investigate(scenario, target)
   const result = await response.json()
+  observe(response.status, result)
   const requestElapsedMs = Math.round(performance.now() - started)
   const failures = []
   let snapshot = null
@@ -172,14 +195,16 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     fixtureSha256: createHash('sha256').update(readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'))).digest('hex'),
     expectedProfiles: ['facts-only', ...liveModels.map(model => model.name)],
     images: Object.fromEntries(['api','web','agent'].map(name => [name, docker(['image','inspect','--format','{{.Id}}',
-      env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }, null, 2))
+      env[`MANULATTICE_${name.toUpperCase()}_IMAGE`]], { capture: true }).trim()])) }, null, 2), { flag: 'wx' })
   let client = await session(url, password)
   const rows = []
   async function run(profile, repeat) {
     for (const definition of cases) {
       for (let iteration = 1; iteration <= repeat; iteration++) {
         const baseline = rows.find(row => row.profile === 'facts-only' && row.caseId === definition[0])
-        const row = await attempt(client, definition, profile, iteration, baseline)
+        const row = await journalAttempt(join(directory, 'attempts.jsonl'),
+          { caseId: definition[0], scenario: definition[1], profile, iteration },
+          observe => attempt(client, definition, profile, iteration, baseline, observe))
         rows.push(row)
         appendFileSync(join(directory, 'results.jsonl'), JSON.stringify(row) + '\n')
         console.log(`${profile} ${row.caseId}/${iteration} ${row.failures.length ? row.failures.join('; ') : 'PASS'}`)
@@ -189,6 +214,8 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
   let passed = false
   try {
     await run('facts-only', 1)
+    assert.ok(rows.every(row => row.status === 200 && row.result.status === 'COMPLETED' && !row.failures.length),
+      'Do not start model requests on a failed deterministic baseline')
     for (const [label, pending, unallocated, awaiting, isolated, shortfall] of [
       ['awaiting', '40', '0', '40', '0', '0'], ['isolated', '40', '0', '0', '40', '0'],
       ['scrapped', '40', '40', '0', '0', '0'], ['split', '0', '0', '0', '0', '0'], ['closed', '0', '0', '0', '0', '5'],

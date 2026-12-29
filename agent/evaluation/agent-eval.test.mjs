@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { releaseScratch } from '../../scripts/verification-resources.mjs'
-import { validateCoverage } from './agent-eval.mjs'
+import { journalAttempt, validateCoverage } from './agent-eval.mjs'
 
 const expectedProfiles = ['facts-only', 'gpt-5.4-mini-2026-03-17', 'gpt-5.4-2026-03-05']
 const run = { corpus: 'manulattice-agent-eval-v2', expectedProfiles }
@@ -74,4 +74,35 @@ test('reports no gain, incomplete reviews, failed calls and interrupted trials t
   assert.match(report(data.with(-1, { ...data.at(-1), status: 503 }), labels, 1), /HTTP 503/)
   const timeout = { ...data.at(-1), result: { status: 'TIMEOUT' } }
   assert.match(report(data.with(-1, timeout), labels, 1), /50\/51/)
+})
+
+test('settled attempts and uncertain or rejected writes stay distinguishable without replay', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'manulattice-eval-journal-'))
+  const journal = join(directory, 'attempts.jsonl')
+  try {
+    const identity = { caseId: 'D12', scenario: 'DELIVERY', profile: 'm', iteration: 1 }
+    let invoked = 0
+    await assert.rejects(journalAttempt(journal, identity, async observe => {
+      invoked++; observe(200, {investigationId: 'synth', usageState: 'MEASURED', usage: {inputTokens: 19}})
+      assert.fail('private transport detail must not enter journal')
+    }))
+    await assert.rejects(journalAttempt(journal, {...identity, iteration: 2}, async () => {
+      invoked++; throw new Error('private transport detail must not enter journal')
+    }))
+    await journalAttempt(journal, {...identity, iteration: 3}, async observe => {
+      invoked++; observe(503, {usageState: 'UNKNOWN'}); return {reviewId:'r', failures:['not settled']}
+    })
+    assert.equal(invoked, 3)
+    const bytes = readFileSync(journal, 'utf8')
+    assert.equal(bytes.includes('private transport detail'), false)
+    const rows = bytes.trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(rows.map(row => row.event), [
+      'STARTED','APPLICATION_REPLIED','INTERRUPTED','STARTED','INTERRUPTED','STARTED','APPLICATION_REPLIED','OBSERVED',
+    ])
+    assert.equal(new Set(rows.map(row => row.attemptId)).size,3)
+    assert.equal(rows[1].usage.inputTokens,19)
+    assert.equal(rows[2].category,'CONTRACT')
+    assert.equal(rows[6].usageState,'UNKNOWN')
+    assert.equal(rows[7].assertionsPassed,false)
+  } finally { releaseScratch(directory) }
 })
