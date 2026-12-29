@@ -1,0 +1,71 @@
+"""Seal directly attributable local stage scan evidence and verify it again from the stored archive."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import tarfile
+
+def digest_file(path):
+    with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def secured(path):
+    if not path.is_file() or path.is_symlink():raise ValueError('Missing original evidence file: '+str(path))
+    return digest_file(path)
+
+def collect(root, source, version):
+    h=root/'scan';index=json.loads((h/'index.json').read_text('utf8'))
+    if (index.get('source'),index.get('version'))!=(source,version):raise ValueError('Incorrect stage-index identity')
+    if not re.fullmatch(r'[0-9a-f]{40}',source) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',version):raise ValueError('Expected full source identity')
+    records={}
+    def note(relative):
+        p=root/relative;value=secured(p);records[relative]={'bytes':p.stat().st_size,'sha256':value};return value
+    for rel in ('scan/index.json','scan/started.json'):note(rel)
+    if note('scan/copied-inputs.json')!=index.get('copyReceiptSha256'):raise ValueError('Missing or changed COPY receipt')
+    need=set();stage_ids={}
+    for group in ('apps','db'):
+        for name in ('expected','built','bake','buildkit'):note(f'{group}/{name}.json')
+        actual=json.loads((root/group/'built.json').read_text('utf8'))
+        recipe=json.loads((root/group/'expected.json').read_text('utf8'))
+        if (actual['source'],actual['version'])!=(source,version) or (recipe['source'],recipe['version'])!=(source,version):
+            raise ValueError('Build identity changed')
+        if set(actual['stages'])!=set(recipe['stages']):raise ValueError('Stage set changed')
+        for stage,info in actual['stages'].items():
+            if any(info.get(k)!=v for k,v in recipe['stages'][stage].items()):raise ValueError('Stage input changed')
+            need.update((stage,'base-'+info['base'].rsplit(':',1)[1]))
+            stage_ids[stage]=info
+    if need!=set(index['targets']):raise ValueError('A stage/base report is missing')
+    for name,result in index['targets'].items():
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,96}',name):raise ValueError('Invalid stage name')
+        actual=stage_ids.get(name)
+        if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','orderedDiffIds','platform'))):
+            raise ValueError('Scan target differs from built target')
+        for suff,key in (('scan','reportSha256'),('spdx','sbomSha256')):
+            if note(f'scan/{name}.{suff}.json')!=result[key]:raise ValueError('Stage report bytes changed')
+        rel=f'scan/{name}.receipt.json';note(rel)
+        if json.loads((root/rel).read_text('utf8'))!=result:raise ValueError('Stage receipt does not match index')
+        if sum(result['counts'].values())!=0:raise ValueError('Known active finding in the candidate')
+    return {'source':source,'version':version,'targets':len(need),'privateFiles':records,'stageIndexSha256':records['scan/index.json']['sha256']}
+
+def verify_archive(path,receipt):
+    wanted=receipt['privateFiles'];seen=set()
+    with tarfile.open(path,'r|gz') as a:
+        for member in a:
+            if member.name not in wanted or member.name in seen or not member.isfile():raise ValueError('Unexpected archive member')
+            desc=wanted[member.name]
+            with a.extractfile(member) as f:raw=hashlib.file_digest(f,'sha256').hexdigest()
+            if (member.size,raw)!=(desc['bytes'],desc['sha256']):raise ValueError('Stored original mismatch')
+            seen.add(member.name)
+    if seen!=set(wanted):raise ValueError('Original evidence archive incomplete')
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('stage_directory',type=Path);p.add_argument('source');p.add_argument('version')
+    args=p.parse_args();root=args.stage_directory.resolve();receipt=collect(root,args.source,args.version)
+    archive=root/'private-originals.tar.gz'
+    with tarfile.open(archive,'x:gz',compresslevel=1) as t:
+        for rel in sorted(receipt['privateFiles']):t.add(root/rel,arcname=rel,recursive=False)
+    verify_archive(archive,receipt)
+    receipt['archiveSha256']=digest_file(archive)
+    with (root/'private-originals.receipt.json').open('x',encoding='utf8') as f:json.dump(receipt,f,sort_keys=True,indent=2)
+    print('Verified original bundle:',receipt['archiveSha256'],len(receipt['privateFiles']),'files')
+if __name__=='__main__':main()

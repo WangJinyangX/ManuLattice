@@ -36,7 +36,7 @@ DB_RECIPE_FILES = (
 DB_PACKAGES = {"busybox": "1.38.0-r13", "busybox-binsh": "1.38.0-r13", "ssl_client": "1.38.0-r13",
                "krb5-libs": "1.22.5-r0", "stdlib": "v1.27.5", "github.com/moby/sys/user": "v0.4.1", "golang.org/x/sys": "v0.51.0"}
 INPUTS = (
-    ".github/actions/prepare-candidate/action.yml", "scripts/build_candidate_stages.py", "scripts/scan_candidate_stages.py", "scripts/verify_stage_copies.py",
+    ".github/actions/prepare-candidate/action.yml", "scripts/build_candidate_stages.py", "scripts/scan_candidate_stages.py", "scripts/verify_stage_copies.py", "scripts/stage_package_coverage.py", "scripts/seal_stage_reports.py",
     ".github/workflows/candidate-inspection.yml",
     ".dockerignore", "compose.yaml", "deploy/compose/compose.source.yaml",
     "deploy/compose/compose.agent.yaml", "deploy/compose/compose.agent.source.yaml",
@@ -705,7 +705,11 @@ def collect(root):
     source_tree = command("git", "rev-parse", "HEAD^{tree}").decode().strip()
     if not re.fullmatch(r"[0-9a-f]{40}", source_tree):
         raise ValueError("Unexpected source tree identity")
+    import seal_stage_reports
+    stage_root=reports/"stages"/os.environ["MANULATTICE_BUILD_RUN"]
+    stage_originals=seal_stage_reports.collect(stage_root,source,version)
     inventory = {
+        "stagePreflight":{"source":source,"targets":stage_originals["targets"],"indexSha256":stage_originals["stageIndexSha256"],"filesSha256":{k:v["sha256"] for k,v in stage_originals["privateFiles"].items()}},
         "kind": "candidate-inspection-metadata-only", "promotionAllowed": False,
         "source": source, "sourceTree": source_tree,
         "version": version, "runId": inputs["runId"], "runAttempt": inputs["runAttempt"], "images": images,

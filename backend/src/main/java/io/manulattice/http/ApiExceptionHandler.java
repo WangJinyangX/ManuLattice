@@ -1,6 +1,7 @@
 package io.manulattice.http;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -30,6 +31,14 @@ public class ApiExceptionHandler {
         return handle(ApiException.conflict("RESOURCE_BUSY", "资源正在更新，请刷新后再试。"), request);
     }
 
+    @ExceptionHandler(UncategorizedSQLException.class)
+    ResponseEntity<ApiError> handleUnclassifiedSql(UncategorizedSQLException error, HttpServletRequest request) {
+        // PostgreSQL's lock_timeout (55P03) can be wrapped without a Spring lock subtype.
+        // Leave other SQL errors unclassified; never translate arbitrary failures to 409.
+        if ("55P03".equals(error.getSQLException().getSQLState())) return handleLockConflict(request);
+        return handleUnexpected(error, request);
+    }
+
     @ExceptionHandler({HttpMessageNotReadableException.class, TypeMismatchException.class})
     ResponseEntity<ApiError> handleInvalidBody(HttpServletRequest request) {
         return handle(ApiException.invalid("请求参数或正文格式无效。"), request);
@@ -43,8 +52,10 @@ public class ApiExceptionHandler {
             return ResponseEntity.status(status).headers(frameworkError.getHeaders())
                     .body(new ApiError(code, "请求格式或路径无效。", ApiError.requestId(request)));
         }
-        log.error("request_failed requestId={} exception={}",
-                ApiError.requestId(request), error.getClass().getName());
+        var state = error instanceof UncategorizedSQLException sql ? sql.getSQLException().getSQLState() : null;
+        log.error("request_failed requestId={} exception={} sqlState={}",
+                ApiError.requestId(request), error.getClass().getName(),
+                state!=null && state.matches("[A-Z0-9]{5}") ? state : "-");
         return ResponseEntity.internalServerError()
                 .body(new ApiError("INTERNAL_ERROR", "请求处理失败。", ApiError.requestId(request)));
     }

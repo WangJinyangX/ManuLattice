@@ -21,4 +21,3 @@ class StageScanTests(unittest.TestCase):
         for altered in (dict(good,Results=[]),dict(good,Metadata={}),dict(good,ArtifactName="wrong"),
                         dict(good,Trivy={"Version":"unknown"}),dict(good,Results=[{"Packages":[]}] )):
             with self.assertRaises(ValueError):scans.verify_report(altered,"local-ref",identity)
-

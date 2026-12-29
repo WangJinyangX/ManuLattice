@@ -1,0 +1,38 @@
+import hashlib
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+import stage_package_coverage as coverage
+import seal_stage_reports as seal
+
+
+class ProvenanceGatesTest(unittest.TestCase):
+    def test_os_only_report_does_not_clear_maven_or_python_ecosystems(self):
+        rock={'Class':'os-pkgs','Packages':[{'Name':'alpine-baselayout'}]}
+        expected={('maven','org.apache.maven.plugins:maven-compiler-plugin','3.15.0'),('pypi','typing-extensions','4.15.0')}
+        for rows in ([],[rock]):
+            with self.assertRaises(ValueError):coverage.check({'Results':rows},expected)
+        entries=[{'Identifier':{'PURL':'pkg:maven/org.apache.maven.plugins/maven-compiler-plugin@3.15.0'}},
+                 {'Identifier':{'PURL':'pkg:pypi/typing_extensions@4.15.0'}}]
+        receipt=coverage.check({'Results':[rock,{'Class':'lang-pkgs','Packages':entries}]},expected)
+        self.assertEqual(receipt['expectedCount'],2)
+        self.assertEqual(coverage.purl_pair({'Identifier':{'PURL':'pkg:npm/%40vue/compiler-core@3.5.12'}}),('npm','@vue/compiler-core','3.5.12'))
+
+    def test_only_package_roots_belong_to_installed_node_tree(self):
+        for name in ('vite/package.json','@vue/shared/package.json','vite/node_modules/pkg/package.json'):
+            self.assertTrue(coverage.npm_manifest(name.split('/')))
+        for name in ('vite/docs/package.json','vite/templates/hello/package.json','.cache/package.json'):
+            self.assertFalse(coverage.npm_manifest(name.split('/')))
+
+    def test_can_reopen_local_raw_evidence_and_detect_wrong_hash_size_or_missing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'test.tar.gz'
+            with tarfile.open(p,'w:gz') as tf:
+                m=tarfile.TarInfo('scan/r.json');m.size=3;tf.addfile(m,io.BytesIO(b'raw'))
+            good={'privateFiles':{'scan/r.json':{'bytes':3,'sha256':hashlib.sha256(b'raw').hexdigest()}}}
+            seal.verify_archive(p,good)
+            for bad in ({'scan/r.json':{'bytes':2,'sha256':good['privateFiles']['scan/r.json']['sha256']}},
+                        {'scan/r.json':{'bytes':3,'sha256':'0'*64}}, {'extra.json':{'bytes':3,'sha256':'0'*64}}):
+                with self.assertRaises(ValueError):seal.verify_archive(p,{'privateFiles':bad})

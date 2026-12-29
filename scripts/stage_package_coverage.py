@@ -1,0 +1,167 @@
+"""Cross-check detected language ecosystems against the bytes installed in each candidate stage."""
+from contextlib import contextmanager
+from email.parser import BytesHeaderParser
+import hashlib
+import io
+import json
+from pathlib import PurePosixPath
+import re
+import subprocess
+import tarfile
+import tempfile
+from urllib.parse import unquote
+import zipfile
+
+
+# Apache Maven 3.9.16 ships these JARs without embedded Maven coordinates.
+# Bytes match the published Maven Central artifacts (including the Guice classes classifier).
+MAVEN_JARS_BY_SHA256 = {'0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08': ('aopalliance:aopalliance', '1.0'), '142ad4475e19524d2fe3ac995b3f7cbc962fc726f2edb9dbdccc61feab9b2bf9': ('com.google.inject:guice', '5.1.0'), '1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab': ('org.jspecify:jspecify', '1.0.0'), '6f3828a215c920059a5efa2fb55c233d6c54ec5cadca99ce1b1bdd10077c7ddd': ('org.ow2.asm:asm', '9.9.1'), '91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff': ('javax.inject:javax.inject', '1')}
+
+
+def norm(kind,name):
+    return re.sub(r'[-_.]+','-',name).lower() if kind=='pypi' else name
+
+
+def purl_pair(p):
+    text=(p.get('Identifier') or {}).get('PURL') or (p.get('PkgIdentifier') or {}).get('PURL') or ''
+    if not text.startswith('pkg:') or '/' not in text:return None
+    kind,path=text[4:].split('/',1)
+    path=unquote(path).split('?',1)[0].split('#',1)[0]
+    if '@' not in path:return None
+    name,version=path.rsplit('@',1)
+    if kind=='maven':name=name.replace('/',':',1)
+    return (kind,norm(kind,name),version)
+
+
+def check(report,expected,required_os=True):
+    rows=report.get('Results') or []
+    if required_os and not any(r.get('Class')=='os-pkgs' and bool(r.get('Packages')) for r in rows):
+        raise ValueError('Missing recognized OS inventory')
+    found={entry for r in rows if r.get('Class')=='lang-pkgs' for p in r.get('Packages',[]) if (entry:=purl_pair(p))}
+    missing=sorted(set(expected)-found)
+    if missing:raise ValueError(f'Missing {len(missing)} expected installed package identity/identities: {missing[:8]}')
+    return {'expectedCount':len(expected),'expectedSha256':hashlib.sha256(json.dumps(sorted(expected)).encode()).hexdigest()}
+
+
+@contextmanager
+def stage(ref):
+    cid=subprocess.check_output(['docker','create','--network','none','--entrypoint','/bin/true',ref],text=True).strip()
+    if not re.fullmatch(r'[0-9a-f]{64}',cid):raise ValueError('Invalid inspection container')
+    try:yield cid
+    finally:subprocess.run(['docker','rm','-v',cid],check=True,stdout=subprocess.DEVNULL)
+
+
+def files(cid,path,visit):
+    with subprocess.Popen(['docker','cp',f'{cid}:{path}','-'],stdout=subprocess.PIPE) as cp:
+        try:
+            with tarfile.open(fileobj=cp.stdout,mode='r|*') as tar:
+                for item in tar:
+                    pp=PurePosixPath(item.name)
+                    if pp.is_absolute() or '..' in pp.parts or not pp.parts:raise ValueError('Unexpected inventory path')
+                    if item.isfile():visit(pp.parts[1:],tar,item)
+        finally:cp.stdout.close()
+        if cp.wait()!=0:raise ValueError('Could not read installed stage inputs')
+
+
+def small(tar,item,limit=4*1024*1024):
+    if item.size>limit:raise ValueError('Unexpected metadata size')
+    with tar.extractfile(item) as fd:return fd.read()
+
+
+def npm_manifest(parts):
+    if len(parts)<2 or parts[-1]!='package.json':return False
+    parent=list(parts[:-1]);i=(max((i for i,v in enumerate(parent) if v=='node_modules'),default=-1))
+    tail=parent[i+1:]
+    return (len(tail)==1 and not tail[0].startswith(('.','@'))) or (len(tail)==2 and tail[0].startswith('@'))
+
+
+def inventory(name,image,root,siblings=None):
+    if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final'}:return set()
+    expected=set()
+    def record(kind,package,version):
+        if not package or not version:raise ValueError('Installed package identity incomplete')
+        expected.add((kind,norm(kind,package),version))
+    with stage(image) as cid:
+        if name in ('web-build','web-frontend-build'):
+            def visit(parts,tar,item):
+                if npm_manifest(parts):
+                    data=json.loads(small(tar,item));record('npm',data['name'],data['version'])
+            files(cid,'/build/node_modules',visit)
+            if name=='web-frontend-build' and not {'vite','typescript'}<={x[1] for x in expected}:raise ValueError('Missing frontend development tools')
+        elif name in ('agent-build','agent-final'):
+            def visit(parts,tar,item):
+                if len(parts)==2 and parts[0].endswith('.dist-info') and parts[1]=='METADATA':
+                    headers=BytesHeaderParser().parsebytes(small(tar,item));record('pypi',headers['Name'],headers['Version'])
+            files(cid,'/opt/requirements',visit)
+            locked={(norm('pypi',a),b) for line in (root/'agent/requirements.txt').read_text('utf8').splitlines()
+                    if line.strip() and not line.startswith('#') for a,b in [line.strip().split('==')]}
+            if {(p,v) for _,p,v in expected}!=locked:raise ValueError('Installed Python tree differs from exact requirements')
+        elif name=='api-build':
+            def visit(parts,tar,item):
+                if len(parts)>=4 and parts[-1].endswith('.jar'):
+                    artifact,version,fn=parts[-3:]
+                    stem=artifact+'-'+version
+                    if fn==stem+'.jar' or fn.startswith(stem+'-'):record('maven','.'.join(parts[:-3])+':'+artifact,version)
+                    else:raise ValueError('Unmapped Maven JAR in actual repository: '+fn)
+            files(cid,'/root/.m2/repository',visit)
+            required={'org.apache.maven.plugins:maven-compiler-plugin','org.springframework.boot:spring-boot-maven-plugin'}
+            if not required<={x[1] for x in expected}:raise ValueError('Maven compiler or packaging plugins missing')
+        elif name=='api-final':
+            # Do not infer nested runtime GAVs from filenames: bind lib bytes to the same candidate's Maven repository.
+            by_digest={}
+            def depot(parts,tar,item):
+                if len(parts)<4 or not parts[-1].endswith('.jar'):return
+                artifact,version,fn=parts[-3:]
+                if not (fn==artifact+'-'+version+'.jar' or fn.startswith(artifact+'-'+version+'-')):raise ValueError('Unmapped Maven repository input')
+                with tar.extractfile(item) as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+                by_digest.setdefault(sha,set()).add(('.'.join(parts[:-3])+':'+artifact,version))
+            with stage(siblings['api-build'][1]['imageId']) as build_cid:files(build_cid,'/root/.m2/repository',depot)
+            def jar(parts,tar,item):
+                with tempfile.SpooledTemporaryFile(max_size=8*1024*1024) as stream:
+                    with tar.extractfile(item) as raw:
+                        for block in iter(lambda:raw.read(1024*1024),b''):stream.write(block)
+                    stream.seek(0)
+                    with zipfile.ZipFile(stream) as z:
+                        for name_in in z.namelist():
+                            if name_in.startswith('BOOT-INF/lib/') and name_in.endswith('.jar'):
+                                with z.open(name_in) as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+                                ids=by_digest.get(sha,set())
+                                if len(ids)!=1:raise ValueError('Unresolved nested runtime JAR bytes: '+name_in)
+                                record('maven',*next(iter(ids)))
+            files(cid,'/opt/app/manulattice.jar',jar)
+        elif name=='api-toolchain':
+            unknown=[]
+            def visit(parts,tar,item):
+                if not parts or not parts[-1].endswith('.jar'):return
+                # Maven distribution JARs are small; do not extract archive paths onto the host.
+                buf=io.BytesIO(small(tar,item,80*1024*1024))
+                with zipfile.ZipFile(buf) as z:
+                    props=[n for n in z.namelist() if re.fullmatch(r'META-INF/maven/[^/]+/[^/]+/pom\.properties',n)]
+                    recognized=False
+                    for prop in props:
+                        row=dict(x.split('=',1) for x in z.read(prop).decode('utf8').splitlines() if x and not x.startswith(('#','!')) and '=' in x)
+                        if {'groupId','artifactId','version'}<=row.keys():
+                            record('maven',row['groupId']+':'+row['artifactId'],row['version']);recognized=True
+                    if not recognized:
+                        resolved=MAVEN_JARS_BY_SHA256.get(hashlib.sha256(buf.getbuffer()).hexdigest())
+                        if resolved:record('maven',*resolved)
+                        else:unknown.append(parts[-1])
+            files(cid,'/root/.m2/wrapper/dists',visit)
+            if unknown:raise ValueError('Maven distribution JARs need identity reconciliation: '+', '.join(sorted(unknown)))
+        elif name in ('db-compiler','db-final'):
+            remote='/out/gosu' if name=='db-compiler' else '/usr/local/bin/gosu'
+            with tempfile.TemporaryDirectory() as tmp:
+                from pathlib import Path
+                dest=Path(tmp)/'gosu'
+                subprocess.run(['docker','cp',f'{cid}:{remote}',str(dest)],check=True)
+                output=subprocess.check_output(['go','version','-m',str(dest)],text=True)
+                version=re.search(r': go([0-9]+\.[0-9]+\.[0-9]+)',output)
+                if not version:raise ValueError('Missing Go compiler identity')
+                record('golang','stdlib','v'+version[1])
+                for line in output.splitlines():
+                    words=line.split()
+                    if len(words)>=3 and words[0]=='dep':record('golang',words[1],words[2])
+                if len(expected)<3:raise ValueError('Missing actual linked Go dependency identities')
+        else:return set()
+    if not expected:raise ValueError('Expected language inventory was empty for '+name)
+    return expected

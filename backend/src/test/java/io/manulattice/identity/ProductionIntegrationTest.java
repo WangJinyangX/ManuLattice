@@ -267,7 +267,7 @@ class ProductionIntegrationTest {
         String loc=create(buyer,"/master/locations",Map.of("code","SCOPE-L","name","覆盖测试库位","warehouseId",depot));
         String customer=create(sales,"/production/catalog/customers",Map.of("code","SCOPE-C","name","覆盖测试客户"));
         String operation=create(planner,"/production/catalog/operations",Map.of("code","SCOPE-OP","name","核对工序"));
-        setup("boms",Map.of("materialId",product,"components",List.of(Map.of("materialId",raw,"units","1"))));
+        String bom=setup("boms",Map.of("materialId",product,"components",List.of(Map.of("materialId",raw,"units","1"))));
         String route=setup("routes",Map.of("materialId",product,"steps",List.of(stepDefinition(operation))));
         setup("finalSpecs",Map.of("materialId",product,"criteria","合成成品验收"));
         String order=create(sales,"/sales-orders",Map.of("customerId",customer,"dueDate",LocalDate.now().plusDays(4).toString(),
@@ -291,6 +291,8 @@ class ProductionIntegrationTest {
                 reserved++;
             }
             if(n!=29 && n!=30 && n!=31 && n!=64) continue;
+            io.manulattice.investigation.DemandQueryProbe.verify(isolatedRuntimeSource(),isolatedOrderFulfillment(),
+                    UUID.fromString(factory.substring(factory.lastIndexOf('/')+1)),UUID.fromString(bom),UUID.fromString(work),n,reserved);
             long started=System.nanoTime();
             var answer=investigate(planner,"DELIVERY",line);
             long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);

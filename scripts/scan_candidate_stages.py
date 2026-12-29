@@ -15,6 +15,7 @@ import sys
 
 import build_candidate_stages as build
 import verify_stage_copies as copies
+import stage_package_coverage as coverage
 
 SCANNER="aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 
@@ -108,11 +109,14 @@ def main():
         raw=gate/(name+".scan.json");sbom=gate/(name+".spdx.json")
         common=[*cli,"image","--image-src","docker","--no-progress","--skip-db-update","--skip-java-db-update"]
         subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
-        counts=verify_report(load(raw),ref,ident)
+        report=load(raw)
+        counts=verify_report(report,ref,ident)
+        packages=coverage.inventory(name,ident["imageId"],root,targets)
+        proof=coverage.check(report,packages)
         subprocess.run([*common,"--format","spdx-json","-o","/reports/"+sbom.name,ref],check=True)
         if not load(sbom).get("packages"):raise ValueError("Missing stage SBOM packages")
         if build.image_identity(ref)!=ident:raise ValueError("Stage changed during scans")
-        entry=dict(ref=ref,identity=ident,counts=counts,reportSha256=sha(raw),sbomSha256=sha(sbom))
+        entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,reportSha256=sha(raw),sbomSha256=sha(sbom))
         info["targets"][name]=entry;build.write(gate/(name+".receipt.json"),entry)
         total+=sum(counts.values())
     for key,data in dbs.items():
@@ -123,4 +127,3 @@ def main():
 
 
 if __name__=="__main__":main()
-
