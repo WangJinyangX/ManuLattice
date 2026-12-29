@@ -58,7 +58,7 @@ SELECT * FROM (VALUES
     ('shipped','product','SHIPPED',40,40,-5),('draft','product','DRAFT',12,0,5),
     ('awaiting','product','CONFIRMED',40,0,5),('isolated','product','CONFIRMED',40,0,5),
     ('scrapped','product','CONFIRMED',40,0,5),('split','product','PARTIAL',20,20,-5),
-    ('closed','product','CLOSED',13,8,-5),
+    ('closed','product','CLOSED',13,8,-5),('open-scope','product','CONFIRMED',31,0,5),
     ('large','product','PARTIAL',102,51,5)) orders(label,product,state,quantity,shipped,due_offset);
 INSERT INTO sales_order(factory_id,id,customer_id,number,due_date,state)
 SELECT :'factory',pg_temp.eval_id('order-'||label),pg_temp.eval_id('customer'),'EVAL-SO-'||upper(label),
@@ -85,6 +85,11 @@ FROM (VALUES ('shortage',60,'FINISHED',60),('shipped',40,'FINISHED',40),('large'
              ('awaiting',40,'FINISHED',40),('isolated',40,'FINISHED',40),('scrapped',40,'FINISHED',40),
              ('split',20,'FINISHED',20),('closed',8,'FINISHED',8),
              ('downtime',10,'PLANNED',0),('combined',30,'PLANNED',0)) batch(label,target,state,produced);
+-- 31 open one-unit runs; all share the same material, with no released stock.
+-- The displayed schedule can cover 30, but the independent ledger shortage is 31.
+INSERT INTO execution_batch(factory_id,id,work_order_id,target,number,state)
+SELECT :'factory',pg_temp.eval_id('scope-run-'||i),pg_temp.eval_id('work-open-scope'),1,
+       'EVAL-SCOPE-'||lpad(i::text,3,'0'),'PLANNED' FROM generate_series(1,31) i;
 INSERT INTO stock_lot(factory_id,id,number,material_id,execution_id,state)
 SELECT :'factory',pg_temp.eval_id('output-'||label),'EVAL-OUT-'||upper(label),pg_temp.eval_id('product'),pg_temp.eval_id('run-'||label),
        CASE label WHEN 'awaiting' THEN 'PENDING_INSPECTION' WHEN 'isolated' THEN 'ISOLATED' WHEN 'scrapped' THEN 'SCRAPPED' ELSE 'RELEASED' END

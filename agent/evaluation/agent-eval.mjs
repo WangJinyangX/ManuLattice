@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const corpus = 'manulattice-agent-eval-v2'
+const legacyCorpus = 'manulattice-agent-eval-v2'
+const corpus = 'manulattice-agent-eval-v3'
 const repetitions = 3
 const models = [
   { name: 'gpt-5.4-mini-2026-03-17', input: '0.75', cachedInput: '0.075', output: '4.50' },
@@ -13,7 +14,7 @@ const models = [
 ]
 const units = quantity => quantity === 0 ? '0' : `${quantity} 件`
 const impact = (made, shipped, held) => `相关成品 ${units(made)}，已发货 ${units(shipped)}，追溯范围内隔离在库 ${units(held)}`
-const cases = [
+const legacyCases = [
   ['Q01', 'QUALITY', 'parent', [impact(40, 40, 10)], ['EVAL-SHIP-SHORTAGE'], ['parent', 'ship-line-shipped-1', 'ship-line-shipped-2']],
   ['Q02', 'QUALITY', 'held', [impact(0, 0, 10)], ['EVAL-RELEASED', 'EVAL-SHIP-SHIPPED'], ['held']],
   ['Q03', 'QUALITY', 'output-shipped', [impact(40, 40, 0), 'EVAL-SHIP-SHIPPED-1 包含相关产品 25', 'EVAL-SHIP-SHIPPED-2 包含相关产品 15'], [], ['ship-line-shipped-1', 'ship-line-shipped-2']],
@@ -32,10 +33,16 @@ const cases = [
   ['D10', 'DELIVERY', 'line-split', ['已发 20；待发 0', '已结清'], ['已经超过承诺日', '缺料', '短交关闭'], ['line-split']],
   ['D11', 'DELIVERY', 'line-closed', ['已发 8；待发 0', '短交关闭，未履约 5'], ['已经超过承诺日', '缺料', '已结清'], ['line-closed']],
 ]
-const runsPerModel = cases.length * repetitions
+// Preserve the v2 contract and historical report denominators. The new case is additive.
+const cases = [...legacyCases, ['D12', 'DELIVERY', 'line-open-scope',
+  ['全部 31 个开放非返工执行批', '工序明细取 30/31', '缺料 31 件'], ['缺料 30 件'], ['line-open-scope'], true]]
+function corpusCases(id) {
+  assert.ok(id === legacyCorpus || id === corpus, 'Unknown evaluation corpus')
+  return id === legacyCorpus ? legacyCases : cases
+}
 
 function fixtureId(name) {
-  return createHash('md5').update(`${corpus}:${name}`).digest('hex')
+  return createHash('md5').update(`${legacyCorpus}:${name}`).digest('hex')
     .replace(/^(\w{8})(\w{4})(\w{4})(\w{4})(\w{12})$/, '$1-$2-$3-$4-$5')
 }
 
@@ -203,8 +210,8 @@ export async function evaluateInvestigations({ root, url, project, compose, dock
     assert.equal(report.status, 200, 'Usage report endpoint failed')
     const { rows: usage } = await report.json()
     assert.deepEqual(usage.map(row => [row.scenario, row.investigations, row.inputTokens, row.outputTokens, row.upperBounds]),
-      [['DELIVERY', 11, '2200', '605', 11], ['QUALITY', 6, '1200', '330', 6]], 'Usage totals do not match the fixture')
-    assert.ok(usage.every(row => row.currency === 'USD' && Number(row.estimatedCost) === (row.scenario === 'DELIVERY' ? 0.00682 : 0.00372)),
+      [['DELIVERY', 12, '2400', '660', 12], ['QUALITY', 6, '1200', '330', 6]], 'Usage totals do not match the fixture')
+    assert.ok(usage.every(row => row.currency === 'USD' && Number(row.estimatedCost) === (row.scenario === 'DELIVERY' ? 0.00744 : 0.00372)),
       'Fixture estimate differs from the tariff')
     const legacy = await client.read('/audit/investigation-usage?from=2020-01-14&to=2020-01-16')
     assert.equal(legacy.status, 200, 'Legacy usage query failed')
@@ -240,11 +247,11 @@ function percentile(values, ratio) {
 export function validateCoverage(run, rows) {
   const expected = ['facts-only']
   if (run.expectedProfiles.length > 1) expected.push(...models.map(model => model.name))
-  assert.equal(run.corpus, corpus, 'Unknown evaluation corpus')
+  const definitions = corpusCases(run.corpus)
   assert.deepEqual(run.expectedProfiles, expected, 'Unexpected evaluation profiles')
   const pending = new Map()
   for (const profile of expected) {
-    for (const [id, scenario] of cases) {
+    for (const [id, scenario] of definitions) {
       for (let i = 1; i <= (profile === 'facts-only' ? 1 : repetitions); i++) {
         pending.set(JSON.stringify([profile, id, i]), scenario)
       }
@@ -268,7 +275,9 @@ function summarize(directory, reviewsFile) {
   const run = JSON.parse(readFileSync(join(directory, 'run.json'), 'utf8'))
   const rows = readFileSync(join(directory, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
   const covered = validateCoverage(run, rows)
-  const forbiddenByCase = new Map(cases.map(([id, , , , forbidden]) => [id, forbidden]))
+  const definitions = corpusCases(run.corpus)
+  const runsPerModel = definitions.length * repetitions
+  const forbiddenByCase = new Map(definitions.map(([id, , , , forbidden]) => [id, forbidden]))
   for (const row of rows) {
     if (row.result.status !== 'COMPLETED') continue
     // A cited record can say “缺料 0 件”. Score a shortage from confirmed facts, not from the cited text.
@@ -328,7 +337,7 @@ function summarize(directory, reviewsFile) {
     const accounting = profile === 'facts-only' ? '合成用量' : `${money(item, item.totalCost)} / ${money(item, item.perPass)} · ${item.unknown} 未知 · ${item.upperBounds} 含上界`
     return `| ${profile} | ${scenario ?? '合计'} | ${item.count}/${item.group.length} | ${item.useful} | ${item.inputs} / ${item.cached} / ${item.outputs} · ${item.noUsage} 缺用量 · ${item.noCacheBreakdown} 缺缓存明细 | ${item.p50} / ${item.p95} | ${accounting} |`
   }))
-  const comparison = cases.map(([id, scenario]) => {
+  const comparison = definitions.map(([id, scenario]) => {
     const values = run.expectedProfiles.map(profile => {
       const items = rows.filter(row => row.caseId === id && row.profile === profile)
       return items.length ? `${items.filter(passed).length}/${items.length}` : '未运行'
@@ -342,7 +351,7 @@ function summarize(directory, reviewsFile) {
     .map(reason => `- ${row.profile} ${row.caseId}/${row.iteration} · ${reason}`))
   if (!covered) failures.unshift('- 评测记录不完整，不能选型。')
   writeFileSync(join(directory, 'report.md'), ['# Agent 评测', '', verdict, '',
-    `真实模型 ${live.length}/${runsPerModel * models.length} 次。已盲审 ${Object.keys(reviews).length} 次，合成业务样板 ${corpus}。`, '',
+    `真实模型 ${live.length}/${runsPerModel * models.length} 次。已盲审 ${Object.keys(reviews).length} 次，合成业务样板 ${run.corpus}。`, '',
     '| 配置 | 场景 | 通过 | 有效建议 | 输入 / 缓存 / 输出 | P50/P95 ms | 估算总费用 / 每次通过 |',
     '|---|---|---|---|---|---|---|', ...summary, '', '## 逐用例', '',
     `| 用例 | 场景 | ${run.expectedProfiles.join(' | ')} | 对照 |`, `|---|---|${'---|'.repeat(run.expectedProfiles.length)}---|`,

@@ -30,6 +30,17 @@ test('distinguishes a complete comparison, a standalone baseline and interrupted
   assert.equal(validateCoverage(run, rows.slice(0, -1)), false)
 })
 
+test('v3 requires all prior cases plus the late material case; historical v2 reports remain unchanged', () => {
+  const current = { ...run, corpus: 'manulattice-agent-eval-v3' }
+  assert.equal(validateCoverage(current, rows), false)
+  const extra = expectedProfiles.flatMap(profile => Array.from({length: profile === 'facts-only' ? 1 : 3}, (_, i) => ({
+    caseId: 'D12', scenario: 'DELIVERY', profile, iteration: i + 1, reviewId: 'scope-' + profile + '-' + i,
+    result: { status: 'COMPLETED', model: profile },
+  })))
+  assert.equal(validateCoverage(current, [...rows, ...extra]), true)
+  assert.throws(() => validateCoverage(run, [...rows, ...extra]), /case/)
+})
+
 test('a repeated trial cannot replace a missing trial at the same total count', () => {
   assert.throws(() => validateCoverage(run, rows.with(-1, { ...rows.at(-2), reviewId: 'another' })), /case/)
   assert.throws(() => validateCoverage(run, rows.with(-1, { ...rows.at(-1), iteration: 4 })), /case/)

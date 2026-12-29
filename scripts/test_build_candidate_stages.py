@@ -1,0 +1,38 @@
+import unittest
+import build_candidate_stages as stage
+
+
+class CandidateStagesTest(unittest.TestCase):
+    def test_all_actual_recipes_and_inputs_are_in_the_build_graph(self):
+        refs={k:"local:"+k for k in stage.COMPONENTS}
+        graph,ledger=stage.make_graph(refs,"a"*40,"v0.5.0","test-1",refs)
+        self.assertEqual(set(ledger),{'api-toolchain','api-build','api-final','web-frontend-build','web-build','web-final',
+                                      'agent-build','agent-final','db-fetch','db-compiler','db-final'})
+        self.assertEqual(set(graph['group']['default']['targets']),set(ledger))
+        for k,entry in ledger.items():
+            spec=graph['target'][k]
+            self.assertEqual(spec['output'],['type=docker'])
+            self.assertEqual(spec['platforms'],['linux/amd64'])
+            self.assertRegex(entry['base'],r'@sha256:[0-9a-f]{64}$')
+            self.assertEqual(spec['tags'],[entry['ref']])
+        self.assertEqual(ledger['api-toolchain']['base'],ledger['api-build']['base'])
+        self.assertEqual(ledger['web-build']['base'],ledger['web-frontend-build']['base'])
+        self.assertEqual(ledger['db-fetch']['base'],ledger['db-final']['base'])
+        self.assertEqual(ledger['api-final']['ref'],refs['api'])
+        self.assertNotIn('labels',graph['target']['api-build'])
+        self.assertEqual(graph['target']['api-final']['labels']['org.opencontainers.image.revision'],'a'*40)
+
+    def test_unpinned_or_hidden_unexported_stages_rejected(self):
+        for text in ('FROM node:latest','FROM alpine@sha256:'+('c'*64)+'\nFROM a:latest'):
+            with self.assertRaises(ValueError):stage.stages(text)
+
+    def test_metadata_from_another_build_cannot_be_substituted(self):
+        real={"imageId":"sha256:"+"9"*64}
+        stage.verify_identity({"api-final":{"containerimage.config.digest":real["imageId"]}},"api-final",real)
+        for notes in ({},{"api-final":{}},{"api-final":{"containerimage.config.digest":"sha256:"+"1"*64}}):
+            with self.assertRaises(ValueError):stage.verify_identity(notes,"api-final",real)
+
+
+if __name__=="__main__":
+    unittest.main()
+

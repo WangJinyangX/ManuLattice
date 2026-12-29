@@ -36,7 +36,7 @@ DB_RECIPE_FILES = (
 DB_PACKAGES = {"busybox": "1.38.0-r13", "busybox-binsh": "1.38.0-r13", "ssl_client": "1.38.0-r13",
                "krb5-libs": "1.22.5-r0", "stdlib": "v1.27.5", "github.com/moby/sys/user": "v0.4.1", "golang.org/x/sys": "v0.51.0"}
 INPUTS = (
-    ".github/actions/prepare-candidate/action.yml",
+    ".github/actions/prepare-candidate/action.yml", "scripts/build_candidate_stages.py", "scripts/scan_candidate_stages.py", "scripts/verify_stage_copies.py",
     ".github/workflows/candidate-inspection.yml",
     ".dockerignore", "compose.yaml", "deploy/compose/compose.source.yaml",
     "deploy/compose/compose.agent.yaml", "deploy/compose/compose.agent.source.yaml",

@@ -1,0 +1,126 @@
+"""Keep full scan and SBOM originals for the exact installed stages AND their pinned bases.
+
+Run in the retained candidate environment, before promotion. Reports can contain sensitive
+matches: never upload raw reports to a public Release or repository. The index contains
+only identity, counts, scanner/database metadata, and hashes.
+"""
+import hashlib
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import build_candidate_stages as build
+import verify_stage_copies as copies
+
+SCANNER="aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+
+
+def load(path):return json.loads(path.read_text(encoding="utf8"))
+def sha(path):
+    with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+
+
+def verify_report(report,ref,identity):
+    meta=report.get("Metadata",{})
+    if report.get("SchemaVersion") != 2 or report.get("Trivy",{}).get("Version")!="0.77.0":
+        raise ValueError("Unexpected scanner or report schema")
+    if (report.get("ArtifactName")!=ref or report.get("ArtifactType")!="container_image"
+        or meta.get("ImageID")!=identity["imageId"] or meta.get("DiffIDs")!=identity["orderedDiffIds"]):
+        raise ValueError("Scan target does not match the build identity")
+    results=report.get("Results",[])
+    if not results or not any(r.get("Packages") for r in results):
+        raise ValueError("Missing installed package inventory")
+    return {k:sum(len(r.get(k) or []) for r in results) for k in ("Vulnerabilities","Secrets")}
+
+
+def current_database(meta, expected_version, now):
+    if not isinstance(meta,dict) or meta.get("Version") != expected_version:return False
+    try:
+        when=lambda key:datetime.fromisoformat(meta[key].replace("Z","+00:00"))
+        return when("UpdatedAt")<=now<when("NextUpdate")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def scan_targets(directories):
+    todo={}
+    for d in directories:
+        record=load(d/"built.json")
+        expected=load(d/"expected.json")
+        if (record["source"],record["version"])!=(expected["source"],expected["version"]):
+            raise ValueError("Changed candidate identity")
+        if set(record["stages"])!=set(expected["stages"]):
+            raise ValueError("Incomplete build-stage ledger")
+        for name,entry in record["stages"].items():
+            target=expected["stages"][name]
+            if any(entry.get(k)!=v for k,v in target.items()):
+                raise ValueError("Changed stage recipe or ref")
+            identity=build.image_identity(entry["ref"])
+            if any(entry.get(k)!=v for k,v in identity.items()):
+                raise ValueError("Image tag changed after build")
+            todo[name]=(entry["ref"],identity)
+            # The digest ref is immutable; assert the resolved platform base is a true diff-ID prefix.
+            ref=entry["base"];key="base-"+ref.rsplit(":",1)[1]
+            if key not in todo:
+                subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)
+                todo[key]=(ref,build.image_identity(ref))
+            layers=todo[key][1]["orderedDiffIds"]
+            if identity["orderedDiffIds"][:len(layers)]!=layers:
+                raise ValueError("Exported stage does not inherit its declared platform base")
+    return todo
+
+
+def main():
+    root=build.ROOT;run=os.environ["MANULATTICE_BUILD_RUN"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}",run):raise ValueError("Invalid evidence namespace")
+    here=root/".local/release/stages"/run
+    for grp in ("apps","db"):
+        ledger=load(here/grp/"built.json")
+        if ledger["source"]!=os.environ["GITHUB_SHA"] or ledger["version"]!=os.environ["RELEASE_VERSION"]:
+            raise ValueError("This is not the requested commit and release")
+    gate=here/"scan";gate.mkdir(exist_ok=False)
+    targets=scan_targets([here/"apps",here/"db"])
+    copied=copies.record(targets,root)
+    build.write(gate/"copied-inputs.json",copied)
+    cache=root/".local/trivy-cache";cache.mkdir(parents=True,exist_ok=True)
+    cli=["docker","run","--rm","--pull","never","--volume","/var/run/docker.sock:/var/run/docker.sock:ro",
+         "--mount",f"type=bind,source={gate},target=/reports","--mount",f"type=bind,source={cache},target=/cache",
+         SCANNER,"--cache-dir","/cache"]
+    # Freeze the actual DB for this batch: resolve once, then bind scans to the same metadata.
+    dbs={}
+    for key, version, filename, flag, repo_flag, repository in (
+        ("db",2,"trivy.db","--download-db-only","--db-repository","ghcr.io/aquasecurity/trivy-db:2"),
+        ("java-db",1,"trivy-java.db","--download-java-db-only","--java-db-repository","ghcr.io/aquasecurity/trivy-java-db:1")):
+        meta=cache/key/"metadata.json";raw=cache/key/filename
+        if not (raw.is_file() and meta.is_file() and current_database(load(meta),version,datetime.now(timezone.utc))):
+            subprocess.run([*cli,"image",repo_flag,repository,flag,"--no-progress"],check=True)
+        if not raw.is_file() or not current_database(load(meta),version,datetime.now(timezone.utc)):
+            raise ValueError("Missing or stale original "+key)
+        dbs[key]={"metadata":load(meta),"file":filename,"sha256":sha(raw)}
+    info={"scanner":SCANNER,"copyReceiptSha256":sha(gate/"copied-inputs.json"),"databases":dbs,"source":os.environ["GITHUB_SHA"],"version":os.environ["RELEASE_VERSION"],"targets":{}}
+    build.write(gate/"started.json",info)
+    total=0
+    for name,(ref,ident) in targets.items():
+        raw=gate/(name+".scan.json");sbom=gate/(name+".spdx.json")
+        common=[*cli,"image","--image-src","docker","--no-progress","--skip-db-update","--skip-java-db-update"]
+        subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
+        counts=verify_report(load(raw),ref,ident)
+        subprocess.run([*common,"--format","spdx-json","-o","/reports/"+sbom.name,ref],check=True)
+        if not load(sbom).get("packages"):raise ValueError("Missing stage SBOM packages")
+        if build.image_identity(ref)!=ident:raise ValueError("Stage changed during scans")
+        entry=dict(ref=ref,identity=ident,counts=counts,reportSha256=sha(raw),sbomSha256=sha(sbom))
+        info["targets"][name]=entry;build.write(gate/(name+".receipt.json"),entry)
+        total+=sum(counts.values())
+    for key,data in dbs.items():
+        if load(cache/key/"metadata.json")!=data["metadata"] or sha(cache/key/data["file"])!=data["sha256"]:
+            raise ValueError("Scanner database changed mid-batch")
+    build.write(gate/"index.json",info)
+    if total:raise SystemExit(f"{total} active findings across stages/bases; see locally retained reports. Promotion blocked.")
+
+
+if __name__=="__main__":main()
+

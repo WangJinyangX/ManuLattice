@@ -256,6 +256,60 @@ class ProductionIntegrationTest {
         assertFailure(warehouse.get(factory+reportPath),403,"ACTION_FORBIDDEN");
     }
 
+    @Test
+    void shortageIncludesEveryEligibleExecutionEvenWhenTheScheduleEvidenceIsBounded() {
+        String raw=create(buyer,"/master/materials",Map.of("code","SCOPE-RAW","name","覆盖测试原料","unit","件"));
+        String product=create(buyer,"/master/materials",Map.of("code","SCOPE-FG","name","覆盖测试产品","unit","件"));
+        String supplier=create(buyer,"/master/suppliers",Map.of("code","SCOPE-S","name","覆盖测试供应商"));
+        String iqc=create(buyer,"/master/specs",Map.of("materialId",raw,"criteria","合成原料验收"));
+        command(buyer,"/master/specs/"+iqc+"/publish",Map.of("version",1));
+        String depot=create(buyer,"/master/warehouses",Map.of("code","SCOPE-W","name","覆盖测试仓"));
+        String loc=create(buyer,"/master/locations",Map.of("code","SCOPE-L","name","覆盖测试库位","warehouseId",depot));
+        String customer=create(sales,"/production/catalog/customers",Map.of("code","SCOPE-C","name","覆盖测试客户"));
+        String operation=create(planner,"/production/catalog/operations",Map.of("code","SCOPE-OP","name","核对工序"));
+        setup("boms",Map.of("materialId",product,"components",List.of(Map.of("materialId",raw,"units","1"))));
+        String route=setup("routes",Map.of("materialId",product,"steps",List.of(stepDefinition(operation))));
+        setup("finalSpecs",Map.of("materialId",product,"criteria","合成成品验收"));
+        String order=create(sales,"/sales-orders",Map.of("customerId",customer,"dueDate",LocalDate.now().plusDays(4).toString(),
+                "lines",List.of(Map.of("materialId",product,"quantity","64"))));
+        command(sales,"/sales-orders/"+order+"/confirm",Map.of("version",1));
+        String line=id(details(sales,"/sales-orders/"+order).get("lines").get(0));
+        String po=purchase(supplier,raw,line,"64");
+        String poLine=id(details(warehouse,"/purchase-orders/"+po).get("lines").get(0));
+        receive(po,poLine,loc,2,"SCOPE-63","63");
+        incoming("SCOPE-63","63","0");
+        String work=command(planner,"/sales-lines/"+line+"/work-order",Map.of("version",2,"routeId",route));
+        // Independent ledger seeded via business commands, not the summary query:
+        // all 63 released units are reserved for specific runs; only run 31 lacks its unit.
+        String lot=rawLot("SCOPE-63");
+        int reserved=0;
+        for (int n=1;n<=64;n++) {
+            String run=execution(work,n,"1");
+            if(n!=31) {
+                command(warehouse,"/executions/"+run+"/reservations",Map.of("lines",
+                        List.of(Map.of("lotId",lot,"locationId",loc,"quantity","1"))));
+                reserved++;
+            }
+            if(n!=29 && n!=30 && n!=31 && n!=64) continue;
+            long started=System.nanoTime();
+            var answer=investigate(planner,"DELIVERY",line);
+            long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);
+            assertThat(answer.get("status").asString()).isEqualTo("COMPLETED");
+            System.out.printf("delivery coverage: runs=%d evidenceMs=%d sources=%d%n",n,elapsed,answer.get("sources").size());
+            var facts=answer.get("facts").findValuesAsString("text");
+            String remaining="尚需 "+(64-reserved)+" 件";
+            String available="放行可用 "+(63-reserved)+" 件";
+            assertThat(facts).as("all %s eligible runs",n).anySatisfy(t->assertThat(t)
+                    .contains(remaining,available,"缺料 1 件","未收采购 1 件"));
+            String coverage="全部 "+n+" 个开放非返工执行批";
+            assertThat(facts).anySatisfy(t->assertThat(t).contains(coverage,"共核算 1 种原料","供给不足 1 种"));
+            if(n>30) assertThat(answer.get("truncated").asBoolean()).isTrue();
+            assertThat(answer.get("sources").size()).isLessThanOrEqualTo(30);
+        }
+        assertFailure(warehouse.submit(factory+"/investigations",Map.of("scenario","DELIVERY","targetId",line),UUID.randomUUID()),
+                403,"ACTION_FORBIDDEN");
+    }
+
     private static JsonNode investigate(Browser browser,String scenario,String target) {
         var response=browser.submit(factory+"/investigations",Map.of("scenario",scenario,"targetId",target),UUID.randomUUID());
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -407,7 +461,13 @@ class ProductionIntegrationTest {
         String original=finish(run,location);
         approveFinished(run,false);
         String rework=createRework(original);
+        var withRework=investigate(planner,"DELIVERY",line);
+        assertThat(withRework.get("facts").findValuesAsString("text")).anySatisfy(t->assertThat(t)
+                .contains("全部 0 个开放非返工执行批","共核算 0 种原料","工序明细取 1/1"));
         command(planner,"/executions/"+rework+"/cancel",Map.of("version",1));
+        var afterCancel=investigate(planner,"DELIVERY",line);
+        assertThat(afterCancel.get("facts").findValuesAsString("text")).anySatisfy(t->assertThat(t)
+                .contains("全部 0 个开放非返工执行批","共核算 0 种原料","工序明细取 0/0"));
         assertFailure(planner.get(factory+"/production-steps/"+id(step(rework,0))+"/candidates"),409,"EXECUTION_NOT_OPEN");
         String retry=createRework(original);
         var restored=OffsetDateTime.parse(find(details(maintainer,"/maintenance/"+task+"/downtime"),"id",actualDuringStep).get("end").asString());

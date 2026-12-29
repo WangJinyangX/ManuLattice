@@ -40,3 +40,9 @@ if ($LASTEXITCODE -ne 0) { throw "数据库镜像身份检查失败" }
 ```
 
 `node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。 镜像验证模式还须先按上方步骤完成数据库构建及原扫描并设置 `MANULATTICE_DB_IMAGE`、`MANULATTICE_DB_IMAGE_ID`；验证过程中不会重建或替换该数据库。
+
+### 构建阶段与交付输入的对应关系
+
+候选构建将 API 的 Maven 发行版及实际插件依赖、Web 开发依赖与裁剪后依赖、Agent 安装结果、数据库抓取和编译阶段分别导出，并绑定同次 BuildKit 配置与有序层。运行镜像没有因为审查而装入 Maven 或前端开发工具。原始基镜与阶段分别扫描；最终镜像通过不能代替中间层通过。
+
+逐项核对从构建阶段实际复制的 JAR、健康探针、前端产物与许可、Python 安装树和数据库辅助程序的内容摘要。完整报告由候选持有人受控保存；CI 的公开摘要不能代替本地保管的候选原件。若发现真实告警或有必需报告缺失，候选不能推广。

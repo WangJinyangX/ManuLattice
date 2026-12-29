@@ -1,10 +1,13 @@
-FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS build
+FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS frontend-build
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src src
 RUN npm run build
+
+# Keep the actual installed development tree addressable for the candidate-stage scan.
+FROM frontend-build AS build
 RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm pkg delete devDependencies \
     && npm sbom --sbom-format=spdx > /web-production.spdx.json \

@@ -1,0 +1,141 @@
+"""Build one candidate graph that exports each installed stage, including the finished image.
+
+Intermediate targets are local evidence only. The existing candidate gates still own
+publication and must scan the exact IDs recorded here. Never publish intermediate images.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENTS = {"api": "backend", "web": "web", "agent": "agent", "db": "deploy/docker/postgres"}
+DIGEST = r"sha256:[0-9a-f]{64}"
+
+
+def stages(dockerfile):
+    """Every FROM must be pinned or reference an earlier declared stage."""
+    found = []
+    stage_bases = {}
+    for line in dockerfile.splitlines():
+        if not re.match(r"^\s*FROM\s", line, re.I):
+            continue
+        m = re.fullmatch(r"FROM\s+(\S+)(?:\s+AS\s+([a-z0-9-]+))?", line.strip(), re.I)
+        if not m:
+            raise ValueError(f"Unrecognized FROM: {line}")
+        origin, name = m.groups()
+        base = stage_bases.get(origin, origin)
+        if not re.fullmatch(r"[a-z0-9./:_-]+@"+DIGEST, base):
+            raise ValueError(f"Unpinned build input: {origin}")
+        if found and found[-1][0] is None:
+            raise ValueError("Intermediate stages must be named before candidate construction")
+        if name in stage_bases:
+            raise ValueError(f"Duplicate stage: {name}")
+        if name:
+            stage_bases[name] = base
+        found.append((name, base))
+    if not found:
+        raise ValueError("No build stages found")
+    return found
+
+
+def make_graph(components, source, version, namespace, refs, root=ROOT):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", namespace):
+        raise ValueError("Invalid local evidence namespace")
+    targets, ledger = {}, {}
+    for component in components:
+        folder = COMPONENTS[component]
+        dockerfile = (root / folder / "Dockerfile").read_bytes()
+        recipe = hashlib.sha256(dockerfile).hexdigest()
+        parsed = stages(dockerfile.decode("utf8"))
+        for idx, (stage, base) in enumerate(parsed):
+            final = idx == len(parsed) - 1
+            target = component+("-final" if final else "-"+stage)
+            ref = refs[component] if final else f"manulattice-build-evidence:{namespace}-{target}"
+            spec = {"context": folder, "dockerfile": "Dockerfile", "tags": [ref],
+                    "platforms": ["linux/amd64"], "output": ["type=docker"]}
+            if stage:
+                spec["target"] = stage
+            if component != "db":
+                spec["contexts"] = {"project_legal": "."}
+                if final:
+                    spec["labels"] = {"org.opencontainers.image.revision": source,
+                                      "org.opencontainers.image.version": version}
+            targets[target] = spec
+            ledger[target] = {"component": component, "stage": stage or "final", "final": final,
+                              "base": base, "ref": ref, "recipeSha256": recipe}
+    return {"group": {"default": {"targets": list(targets)}}, "target": targets}, ledger
+
+
+def call(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True, encoding="utf8")
+
+
+def write(path, value):
+    with path.open("x", encoding="utf8") as f:
+        json.dump(value, f, indent=2, sort_keys=True)
+
+
+def image_identity(ref):
+    data = json.loads(call("docker", "image", "inspect", ref))[0]
+    layers = data.get("RootFS", {}).get("Layers", [])
+    if ((data["Os"],data["Architecture"]) != ("linux", "amd64") or not re.fullmatch(DIGEST,data["Id"])
+        or not layers or not all(re.fullmatch(DIGEST,l) for l in layers)):
+        raise ValueError(f"Missing platform or layer identity: {ref}")
+    return {"imageId":data["Id"],"platform":"linux/amd64","orderedDiffIds":layers}
+
+
+def verify_identity(metadata, target, actual):
+    recorded = metadata.get(target, {}).get("containerimage.config.digest")
+    if actual["imageId"] != recorded:
+        raise ValueError(f"Build output identity mismatch for {target}: {recorded}")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("group", choices=("apps","db"))
+    p.add_argument("--db-ref")
+    p.add_argument("--print", action="store_true", help="Only render the build plan; no writes or build")
+    args = p.parse_args()
+    source = os.environ["GITHUB_SHA"]
+    version = os.environ["RELEASE_VERSION"]
+    if not re.fullmatch(r"[0-9a-f]{40}",source) or not re.fullmatch(r"v\d+\.\d+\.\d+",version):
+        p.error("An exact candidate SHA and vMAJOR.MINOR.PATCH are required")
+    namespace = os.environ["MANULATTICE_BUILD_RUN"]
+    if args.group == "db":
+        if not re.fullmatch(r"manulattice-db:verify-[a-z0-9-]+",args.db_ref or ""):
+            p.error("Expected project-local DB acceptance ref")
+        refs={"db":args.db_ref}
+    else:
+        refs={c:os.environ[f"MANULATTICE_{c.upper()}_IMAGE"] for c in ("api","web","agent")}
+        for component,ref in refs.items():
+            if ref != f"ghcr.io/wangjinyangx/manulattice-{component}:{version}":
+                p.error(f"Unexpected release image for {component}")
+    graph, ledger = make_graph(refs, source, version, namespace, refs)
+    if args.print:
+        print(json.dumps(graph,indent=2))
+        return
+    if call("git","rev-parse","HEAD").strip() != source or call("git","status","--porcelain","--untracked-files=normal").strip():
+        raise ValueError("A clean checkout of the exact candidate source is required")
+    output = ROOT / ".local" / "release" / "stages" / namespace / args.group
+    output.mkdir(parents=True, exist_ok=False)
+    definition, metadata = output/"bake.json", output/"buildkit.json"
+    write(definition,graph)
+    write(output/"expected.json",{"source":source,"version":version,"stages":ledger})
+    subprocess.run(["docker","buildx","bake","--file",str(definition),"--metadata-file",str(metadata),
+                    "--progress","plain"],cwd=ROOT,check=True)
+    notes=json.loads(metadata.read_text("utf8"))
+    for target,entry in ledger.items():
+        identity=image_identity(entry["ref"])
+        verify_identity(notes,target,identity)
+        entry.update(identity)
+    write(output/"built.json",{"source":source,"version":version,"stages":ledger})
+
+
+if __name__ == "__main__":
+    main()
+

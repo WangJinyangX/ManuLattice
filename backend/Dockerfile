@@ -1,12 +1,17 @@
-FROM eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:a6f73619f3c753f282c0c407c5b9b97ca0885745153883fe9aa3aa1c0ee5b22b AS build
+FROM eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:a6f73619f3c753f282c0c407c5b9b97ca0885745153883fe9aa3aa1c0ee5b22b AS toolchain
 WORKDIR /build
 RUN apt-get update && apt-get install -y --no-install-recommends unzip \
     && rm -rf /var/lib/apt/lists/*
 COPY .mvn .mvn
 COPY pom.xml mvnw ./
+RUN sh ./mvnw -B -ntp -v
+
+# Keep the real Maven distribution, plugins and dependency bytes in the exported stages.
+# Only the packaged application and health probe enter the runtime image.
+FROM toolchain AS build
 COPY src/main src/main
 COPY docker/HttpHealthProbe.java ./
-RUN --mount=type=cache,target=/root/.m2 sh ./mvnw -B -ntp -DskipTests package \
+RUN sh ./mvnw -B -ntp -DskipTests package \
     && javac HttpHealthProbe.java
 
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
