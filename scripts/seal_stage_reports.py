@@ -25,6 +25,8 @@ def collect(root, source, version):
     if note('scan/copied-inputs.json')!=index.get('copyReceiptSha256'):raise ValueError('Missing or changed COPY receipt')
     if note('scan/web-source-package-lock.json')!=index.get('webNpmLockSha256'):raise ValueError('Missing exact frontend source lock')
     npm_lock=(h/'web-source-package-lock.json').read_bytes()
+    if note('scan/maven-toolchain-lock.json')!=index.get('mavenToolchainLockSha256'):raise ValueError('Missing exact Maven tool lock')
+    maven_lock=(h/'maven-toolchain-lock.json').read_bytes()
     import verify_stage_copies as copies
     lock_inventory={'.':('file',len(npm_lock),hashlib.sha256(npm_lock).hexdigest())}
     matching=[row for row in json.loads((h/'copied-inputs.json').read_bytes()) if (row.get('source'),row.get('targetStage'),row.get('target'))==('web/package-lock.json','web-frontend-build','/build/package-lock.json')]
@@ -72,6 +74,13 @@ def collect(root, source, version):
             rows=json.loads((root/rel).read_bytes());proof=coverage.npm_physical_proof(npm_lock,rows,name)
             if any(entry.get(k)!=v for k,v in proof.items()) or coverage.check(raw_report,{('npm',row['name'],row['version']) for row in rows.values()})!=result['languageCoverage']:
                 raise ValueError('Reopened npm physical and scanned package proof differs')
+        if name in ('api-toolchain','api-build'):
+            entry=result['mavenDistribution'];rel=f'scan/{name}.maven-tool-physical.json'
+            if note(rel)!=entry['inventorySha256']:raise ValueError('Changed Maven distribution original inventory')
+            rows=json.loads((root/rel).read_bytes());proof=coverage.maven_distribution_proof(maven_lock,rows)
+            if any(entry.get(k)!=v for k,v in proof.items()):raise ValueError('Reopened Maven tool identity mismatch')
+            actual_coverage=coverage.check(raw_report,{('maven',row['package'],row['version']) for row in rows.values()})
+            if name=='api-toolchain' and actual_coverage!=result['languageCoverage']:raise ValueError('Maven tool language proof changed')
         if coverage.spdx_coverage(raw_report,json.loads((h/(name+'.spdx.json')).read_text('utf8')))!=result['spdxCoverage']:
             raise ValueError('Reopened SPDX inventory does not cover the scanned packages')
         rel=f'scan/{name}.receipt.json';note(rel)

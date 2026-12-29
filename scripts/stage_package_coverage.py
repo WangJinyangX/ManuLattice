@@ -14,9 +14,51 @@ from urllib.parse import unquote
 import zipfile
 
 
-# Apache Maven 3.9.16 ships these JARs without embedded Maven coordinates.
-# Bytes match the published Maven Central artifacts (including the Guice classes classifier).
-MAVEN_JARS_BY_SHA256 = {'0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08': ('aopalliance:aopalliance', '1.0'), '142ad4475e19524d2fe3ac995b3f7cbc962fc726f2edb9dbdccc61feab9b2bf9': ('com.google.inject:guice', '5.1.0'), '1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab': ('org.jspecify:jspecify', '1.0.0'), '6f3828a215c920059a5efa2fb55c233d6c54ec5cadca99ce1b1bdd10077c7ddd': ('org.ow2.asm:asm', '9.9.1'), '91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff': ('javax.inject:javax.inject', '1')}
+# Audit every actual tool JAR against the publisher's fixed distribution lock.
+# The five jars without pom.properties were independently identified by
+# exact official Maven Central byte equality, not inferred from filenames.
+def maven_dist_lock(raw):
+    lock=json.loads(raw);expected={}
+    if lock.get('version')!='3.10.3' or lock.get('bytes')!=9439663 or lock.get('sha256')!='2de8fb0ea3128cf57d070602a2aa05821647943e1e09bd36f29eb1f7b2bd935d' or lock.get('source')!='https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.zip':
+        raise ValueError('Unexpected fixed official Maven release identity')
+    for entry in lock.get('jars',[]):
+        path=entry.get('path','');source=entry.get('source','')
+        if not re.fullmatch(r'(?:lib|boot)/[A-Za-z0-9_.-]+\.jar',path) or path in expected or not re.fullmatch(r'[0-9a-f]{64}',entry.get('sha256','')) or not re.fullmatch(r'[^:/]+:[^:/]+',entry.get('package','')) or not entry.get('version'):
+            raise ValueError('Invalid official Maven distribution JAR identity')
+        if source!='embedded pom.properties':
+            group,artifact=entry['package'].split(':',1)
+            target='https://repo.maven.apache.org/maven2/'+group.replace('.','/')+'/'+artifact+'/'+entry['version']+'/'+path.rsplit('/',1)[-1]
+            if source!=target:raise ValueError('Unresolved exact official Maven tool source')
+        expected[path]=entry
+    if len(expected)!=51:raise ValueError('Incomplete Maven tool physical lock')
+    return expected
+
+
+def maven_dist_manifest(path,raw,lock):
+    if path not in lock:raise ValueError('Unexpected Maven distribution JAR path')
+    expected=lock[path];sha=hashlib.sha256(raw).hexdigest()
+    if sha!=expected['sha256']:raise ValueError('Actual Maven tool JAR does not match official archive: '+path)
+    coordinates=set()
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for prop in z.namelist():
+            if re.fullmatch(r'META-INF/maven/[^/]+/[^/]+/pom\.properties',prop):
+                row=dict(x.split('=',1) for x in z.read(prop).decode('utf8').splitlines() if x and not x.startswith(('#','!')) and '=' in x)
+                if {'groupId','artifactId','version'}<=row.keys():coordinates.add((row['groupId']+':'+row['artifactId'],row['version']))
+    pair=(expected['package'],expected['version'])
+    if (expected['source']=='embedded pom.properties' and coordinates!={pair}) or (expected['source']!='embedded pom.properties' and coordinates):
+        raise ValueError('Embedded Maven tool identity differs from independently identified official bytes')
+    return {'sha256':sha,'package':pair[0],'version':pair[1]}
+
+
+def maven_distribution_proof(raw,actual):
+    expected=maven_dist_lock(raw)
+    if not isinstance(actual,dict) or set(actual)!=set(expected):raise ValueError('Incomplete physical Maven distribution or extra JAR')
+    for path,row in expected.items():
+        wanted={k:row[k] for k in ('sha256','package','version')}
+        if actual[path]!=wanted:raise ValueError('Reopened Maven distribution differs: '+path)
+    return {'lockSha256':hashlib.sha256(raw).hexdigest(),'physicalJars':len(actual),'officialDistributionSha256':json.loads(raw)['sha256'],
+            'physicalInventorySha256':hashlib.sha256(json.dumps(actual,sort_keys=True,separators=(',',':')).encode()).hexdigest()}
+
 
 
 def norm(kind,name):
@@ -159,13 +201,24 @@ def npm_physical_proof(raw,observed,stage):
 import acceptance_helpers as helpers
 
 
-def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None):
+def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_tool_rows=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
         if not package or not version:raise ValueError('Installed package identity incomplete')
         expected.add((kind,norm(kind,package),version))
     with stage(image) as cid:
+        if name in ('api-toolchain','api-build'):
+            if maven_tool_rows is None:raise ValueError('Require physical Maven distribution output')
+            locked=(root/'scripts/maven_distribution_lock.json').read_bytes();tool_lock=maven_dist_lock(locked)
+            def visit_tool(parts,tar,item):
+                if not parts or not parts[-1].endswith('.jar'):return
+                path='/'.join(parts[-2:])
+                if path in maven_tool_rows:raise ValueError('Duplicate actual Maven tool JAR path')
+                observed=maven_dist_manifest(path,small(tar,item,80*1024*1024),tool_lock)
+                maven_tool_rows[path]=observed;record('maven',observed['package'],observed['version'])
+            files(cid,'/root/.m2/wrapper/dists',visit_tool)
+            maven_distribution_proof(locked,maven_tool_rows)
         if name in ('web-build','web-frontend-build'):
             if npm_rows is None:raise ValueError('Require physical npm inventory output')
             def visit(parts,tar,item):
@@ -221,24 +274,8 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None):
                                 record('maven',*next(iter(ids)))
             files(cid,'/opt/app/manulattice.jar',jar)
         elif name=='api-toolchain':
-            unknown=[]
-            def visit(parts,tar,item):
-                if not parts or not parts[-1].endswith('.jar'):return
-                # Maven distribution JARs are small; do not extract archive paths onto the host.
-                buf=io.BytesIO(small(tar,item,80*1024*1024))
-                with zipfile.ZipFile(buf) as z:
-                    props=[n for n in z.namelist() if re.fullmatch(r'META-INF/maven/[^/]+/[^/]+/pom\.properties',n)]
-                    recognized=False
-                    for prop in props:
-                        row=dict(x.split('=',1) for x in z.read(prop).decode('utf8').splitlines() if x and not x.startswith(('#','!')) and '=' in x)
-                        if {'groupId','artifactId','version'}<=row.keys():
-                            record('maven',row['groupId']+':'+row['artifactId'],row['version']);recognized=True
-                    if not recognized:
-                        resolved=MAVEN_JARS_BY_SHA256.get(hashlib.sha256(buf.getbuffer()).hexdigest())
-                        if resolved:record('maven',*resolved)
-                        else:unknown.append(parts[-1])
-            files(cid,'/root/.m2/wrapper/dists',visit)
-            if unknown:raise ValueError('Maven distribution JARs need identity reconciliation: '+', '.join(sorted(unknown)))
+            # Already measured the complete source-bound tool distribution above.
+            pass
         elif name in ('db-compiler','db-final',*helpers.HELPERS):
             remote=helpers.HELPERS[name][4] if name in helpers.HELPERS else ('/out/gosu' if name=='db-compiler' else '/usr/local/bin/gosu')
             with tempfile.TemporaryDirectory() as tmp:

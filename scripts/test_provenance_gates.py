@@ -62,6 +62,23 @@ class ProvenanceGatesTest(unittest.TestCase):
         for name in ('vite/docs/package.json','vite/templates/hello/package.json','.cache/package.json'):
             self.assertFalse(coverage.npm_manifest(name.split('/')))
 
+    def test_complete_official_maven_tool_distribution_lock_and_wrapper(self):
+        root=Path(__file__).resolve().parents[1];raw=(root/'scripts/maven_distribution_lock.json').read_bytes()
+        locked=coverage.maven_dist_lock(raw);actual={path:{k:d[k] for k in ('sha256','package','version')} for path,d in locked.items()}
+        proof=coverage.maven_distribution_proof(raw,actual)
+        self.assertEqual(proof['physicalJars'],51)
+        self.assertEqual(actual['lib/guava-33.8.0-jre.jar']['version'],'33.8.0-jre')
+        self.assertIn('distributionSha256Sum='+proof['officialDistributionSha256'],(root/'backend/.mvn/wrapper/maven-wrapper.properties').read_text())
+        wrong=dict(actual);wrong.pop('lib/guava-33.8.0-jre.jar')
+        with self.assertRaises(ValueError):coverage.maven_distribution_proof(raw,wrong)
+        wrong=dict(actual,unexpected={})
+        with self.assertRaises(ValueError):coverage.maven_distribution_proof(raw,wrong)
+        wrong=dict(actual);wrong['lib/guava-33.8.0-jre.jar']=dict(actual['lib/guava-33.8.0-jre.jar'],version='33.6.0-jre')
+        with self.assertRaises(ValueError):coverage.maven_distribution_proof(raw,wrong)
+        with self.assertRaises(ValueError):coverage.maven_dist_manifest('lib/guava-33.8.0-jre.jar',b'wrong bytes',locked)
+        changed=json.loads(raw);next(row for row in changed['jars'] if row['source']!='embedded pom.properties')['source']='https://repo.maven.apache.org/maven2/wrong.jar'
+        with self.assertRaises(ValueError):coverage.maven_dist_lock(json.dumps(changed))
+
     def test_current_web_lock_has_exact_gnu_and_production_physical_plans(self):
         raw=(Path(__file__).resolve().parents[1]/'web/package-lock.json').read_bytes()
         full,excluded=coverage.npm_lock_plan(raw,False)

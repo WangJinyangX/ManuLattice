@@ -19,6 +19,7 @@ EDGES = (
     ('db-compiler','/out/gosu','db-final','/usr/local/bin/gosu'),
 )
 SOURCE_EDGES = (
+    ('backend/.mvn/wrapper/maven-wrapper.properties','api-toolchain','/build/.mvn/wrapper/maven-wrapper.properties'),
     ('agent/requirements.txt','agent-build','/opt/agent/requirements.txt'),
     *((f'agent/{name}','agent-final',f'/opt/agent/{name}') for name in ('app.py','contracts.py','provider.py')),
     ('web/package-lock.json','web-frontend-build','/build/package-lock.json'),
