@@ -18,6 +18,7 @@ import acceptance_helpers as helpers
 import registry_image_evidence as registry
 import verify_stage_copies as copies
 import stage_package_coverage as coverage
+import maven_input_evidence as maven
 
 SCANNER="aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 
@@ -123,12 +124,21 @@ def main():
         subprocess.run([*common,"--scanners","vuln,secret","--list-all-pkgs","--format","json","-o","/reports/"+raw.name,ref],check=True)
         report=load(raw)
         counts=verify_report(report,ref,ident)
-        packages=coverage.inventory(name,ident["imageId"],root,targets)
+        maven_poms={}
+        packages=coverage.inventory(name,ident["imageId"],root,targets,maven_poms=maven_poms)
         proof=coverage.check(report,packages)
         subprocess.run([*common,"--format","spdx-json","-o","/reports/"+sbom.name,ref],check=True)
         if not load(sbom).get("packages"):raise ValueError("Missing stage SBOM packages")
         if any(ident[k]!=v for k,v in build.image_identity(ref).items()):raise ValueError("Stage changed during scans")
         entry=dict(ref=ref,identity=ident,counts=counts,languageCoverage=proof,reportSha256=sha(raw),sbomSha256=sha(sbom))
+        if name=="api-build":
+            original=gate/"api-build.poms.json";coords=gate/"api-build.pom-inputs.cdx.json";supp=gate/"api-build.pom-inputs.trivy.json"
+            build.write(original,maven_poms);build.write(coords,maven.sbom(maven_poms))
+            subprocess.run([*cli,"sbom","--scanners","vuln","--no-progress","--skip-db-update","--skip-java-db-update",
+                            "--list-all-pkgs","--format","json","-o","/reports/"+supp.name,"/reports/"+coords.name],check=True)
+            extra=maven.verify_report(load(supp),maven_poms)
+            entry["resolvedMavenInputs"]=dict(extra, inventorySha256=sha(original),inputSha256=sha(coords),reportSha256=sha(supp))
+            counts["MavenInputFindings"]=extra["findings"]
         info["targets"][name]=entry;build.write(gate/(name+".receipt.json"),entry)
         total+=sum(counts.values())
     for key,data in dbs.items():

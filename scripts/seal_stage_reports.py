@@ -44,6 +44,16 @@ def collect(root, source, version):
         actual=stage_ids.get(name)
         if actual and (result['ref']!=actual['ref'] or any(result['identity'][k]!=actual[k] for k in ('imageId','platformEngineId','orderedDiffIds','platform','buildOutputDigest','configDigest'))):
             raise ValueError('Scan target differs from built target')
+        if name=='api-build':
+            import maven_input_evidence as maven
+            extra=result['resolvedMavenInputs']
+            for artifact,field in [('api-build.poms.json','inventorySha256'),('api-build.pom-inputs.cdx.json','inputSha256'),('api-build.pom-inputs.trivy.json','reportSha256')]:
+                if note('scan/'+artifact)!=extra[field]:raise ValueError('Resolved Maven input evidence changed')
+            observed=json.loads((h/'api-build.poms.json').read_text('utf8'))
+            if json.loads((h/'api-build.pom-inputs.cdx.json').read_text('utf8'))!=maven.sbom(observed):raise ValueError('Wrong submitted Maven inputs')
+            proof=maven.verify_report(json.loads((h/'api-build.pom-inputs.trivy.json').read_text('utf8')),observed)
+            if any(extra.get(k)!=v for k,v in proof.items()) or result['counts'].get('MavenInputFindings')!=proof['findings']:
+                raise ValueError('Incorrect resolved Maven inputs or findings')
         for suff,key in (('scan','reportSha256'),('spdx','sbomSha256')):
             if note(f'scan/{name}.{suff}.json')!=result[key]:raise ValueError('Stage report bytes changed')
         rel=f'scan/{name}.receipt.json';note(rel)

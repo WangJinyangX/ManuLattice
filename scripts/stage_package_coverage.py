@@ -78,7 +78,7 @@ def npm_manifest(parts):
 import acceptance_helpers as helpers
 
 
-def inventory(name,image,root,siblings=None):
+def inventory(name,image,root,siblings=None,maven_poms=None):
     if name not in {'api-build','api-final','api-toolchain','web-build','web-frontend-build','agent-build','agent-final','db-compiler','db-final',*helpers.HELPERS}:return set()
     expected=set()
     def record(kind,package,version):
@@ -101,6 +101,9 @@ def inventory(name,image,root,siblings=None):
             if {(p,v) for _,p,v in expected}!=locked:raise ValueError('Installed Python tree differs from exact requirements')
         elif name=='api-build':
             def visit(parts,tar,item):
+                if maven_poms is not None and parts and parts[-1].endswith('.pom'):
+                    from maven_input_evidence import observe
+                    with tar.extractfile(item) as stream:observe(parts,stream,maven_poms)
                 if len(parts)>=4 and parts[-1].endswith('.jar'):
                     artifact,version,fn=parts[-3:]
                     stem=artifact+'-'+version
