@@ -20,7 +20,7 @@ EDGES = (
 )
 SOURCE_EDGES = (
     ('backend/.mvn/wrapper/maven-wrapper.properties','api-toolchain','/build/.mvn/wrapper/maven-wrapper.properties'),
-    *((f'agent/{name}','agent-build',f'/opt/agent/{name}') for name in ('requirements.txt','requirements.in','requirements-wheels.json','install-locked.py','remove-bundled-pip.py')),
+    *((f'agent/{name}','agent-build',f'/opt/agent/{name}') for name in ('requirements.txt','requirements.in','requirements-wheels.json','install-locked.py','remove-bundled-pip.py','upgrade-apk.sh','apk-retry-classifier.awk')),
     *((f'agent/{name}','agent-final',f'/opt/agent/{name}') for name in ('app.py','contracts.py','provider.py')),
     ('web/package-lock.json','web-frontend-build','/build/package-lock.json'),
     ('web/package.json','web-frontend-build','/build/package.json'),

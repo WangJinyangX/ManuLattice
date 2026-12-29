@@ -10,3 +10,4 @@ deploy/docker/postgres/inputs.lock.tsv text eol=lf
 deploy/docker/postgres/expected-selected.go.sum text eol=lf
 deploy/docker/postgres/licenses/* -text
 deploy/docker/postgres/licenses.sha256 text eol=lf
+agent/apk-retry-classifier.awk text eol=lf

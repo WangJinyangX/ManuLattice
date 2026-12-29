@@ -8,3 +8,5 @@
 !requirements-wheels.json
 !install-locked.py
 !remove-bundled-pip.py
+!upgrade-apk.sh
+!apk-retry-classifier.awk
