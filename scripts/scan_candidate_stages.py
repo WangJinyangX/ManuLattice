@@ -64,7 +64,7 @@ def scan_targets(directories):
             if any(entry.get(k)!=v for k,v in target.items()):
                 raise ValueError("Changed stage recipe or ref")
             identity=build.image_identity(entry["ref"])
-            identity.update(build.verify_identity(load(d/"buildkit.json"),name,identity))
+            identity.update(build.verify_identity(load(d/"buildkit.json"),name,identity,proof=entry.get("ociSelection")))
             if any(entry.get(k)!=v for k,v in identity.items()):
                 raise ValueError("Image tag changed after build")
             todo[name]=(entry["ref"],identity)

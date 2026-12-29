@@ -93,12 +93,21 @@ def image_identity(ref):
     return {"imageId":data["Id"],"platformEngineId":selected["Id"],"platform":"linux/amd64","orderedDiffIds":layers}
 
 
-def verify_identity(metadata, target, actual):
-    recorded = metadata.get(target, {}).get("containerimage.config.digest")
-    exported=metadata.get(target, {}).get("containerimage.digest")
-    if (not isinstance(recorded,str) or not isinstance(exported,str)
-        or not re.fullmatch(DIGEST,recorded) or not re.fullmatch(DIGEST,exported)
-        or actual["imageId"] not in {recorded,exported}):
+def verify_identity(metadata, target, actual, ref=None, proof=None):
+    import oci_output_binding
+    entry=metadata.get(target,{})
+    recorded=entry.get("containerimage.config.digest")
+    exported=entry.get("containerimage.digest")
+    if not isinstance(exported,str) or not re.fullmatch(DIGEST,exported):
+        raise ValueError(f"Build output identity missing for {target}")
+    if "containerimage.config.digest" not in entry:
+        descriptor=entry.get("containerimage.descriptor")
+        if not isinstance(descriptor,dict) or descriptor.get("digest")!=exported:
+            raise ValueError("Missing attributed build output descriptor")
+        if proof is not None:return oci_output_binding.restored(proof,descriptor,actual)
+        if not ref:raise ValueError("Require actual exported OCI bytes to establish the config")
+        return oci_output_binding.capture(ref,descriptor,actual)
+    if not isinstance(recorded,str) or not re.fullmatch(DIGEST,recorded) or actual["imageId"] not in {recorded,exported}:
         raise ValueError(f"Build output identity mismatch for {target}: {recorded}")
     return {"configDigest":recorded,"buildOutputDigest":exported}
 
@@ -139,7 +148,7 @@ def main():
     notes=json.loads(metadata.read_text("utf8"))
     for target,entry in ledger.items():
         identity=image_identity(entry["ref"])
-        identity.update(verify_identity(notes,target,identity))
+        identity.update(verify_identity(notes,target,identity,entry["ref"]))
         entry.update(identity)
     write(output/"built.json",{"source":source,"version":version,"stages":ledger})
 
