@@ -99,8 +99,11 @@ services:
     depends_on:
       api:
         condition: service_healthy
+        # Explicit Compose dependency updates also restart the proxy so old
+        # keepalive connections cannot outlive the replaced API container.
+        restart: true
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8081/ready"]
       interval: 5s
       timeout: 3s
       retries: 10

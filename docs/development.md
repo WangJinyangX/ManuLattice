@@ -25,6 +25,8 @@ node --test scripts/*.test.mjs agent/evaluation/*.test.mjs
 node scripts/verify-source.mjs
 ```
 
+Web 健康检查同时验证静态首页和仅容器回环地址开放的 API 就绪代理。该探针调用已有只读数据库迁移就绪接口，不创建用户会话；公开入口仍拒绝 /internal/ready。[Compose 显式更新依赖](https://docs.docker.com/compose/how-tos/startup-order/) API 时会刷新 Web 代理进程，不改变容器自动重启策略。镜像验收的合成 Agent 路径会实测 API 停止时静态页面仍可达而动态健康失败，以及依赖更新后恢复。已有镜像只做这项免费复验时使用 `node scripts/verify-source.mjs --images --agent-stub --cold-start-readiness`，不重复已验收的浏览器或真实模型试验。
+
 Windows 下可用 `mvnw.cmd` 和 `npm.cmd` 执行相同检查。Maven 集成测试使用 Testcontainers 启动临时 PostgreSQL。验证脚本使用独立 Compose 项目、空卷、随机本机端口和临时凭据，完成冷启动读回后移除本次容器、网络、测试卷和临时构建标签。脚本只接受项目独占卷和网络，保留外部传入的已验收镜像。失败或正常中断也执行清理。强制终止时按日志中的项目名、实际挂载和标签核对残留，再精确处理。禁止套用日常卷映射。
 
 本地集成测试需先成功构建、扫描数据库，Testcontainers 不会隐式拉取或替换已验收的本地数据库镜像。
