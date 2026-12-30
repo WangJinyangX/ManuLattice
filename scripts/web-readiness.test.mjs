@@ -26,6 +26,7 @@ test('Nginx public server retains existing internal denial; readiness listener i
   assert.match(privateServer,/listen 127\.0\.0\.1:8081;/)
   assert.doesNotMatch(privateServer,/listen 8081;|session\/csrf/)
   assert.match(privateServer,/location = \/ready \{[\s\S]*proxy_pass http:\/\/manulattice_api\/internal\/ready;/)
+  assert.match(privateServer,/proxy_set_header Host api;/)
   assert.match(privateServer,/location \/ \{ return 404; \}/)
 })
 
