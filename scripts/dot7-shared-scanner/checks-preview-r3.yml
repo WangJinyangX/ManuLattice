@@ -1,0 +1,103 @@
+name: ManuLattice checks
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: ${{ !(github.repository == 'WangJinyangX/ManuLattice' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dot7-a4-shared-scanner-public-1229-r2') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MANULATTICE_API_IMAGE: manulattice-api:ci
+      MANULATTICE_WEB_IMAGE: manulattice-web:ci
+      MANULATTICE_AGENT_IMAGE: manulattice-agent:ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.19.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: node --test scripts/*.test.mjs agent/evaluation/*.test.mjs
+      - name: Prepare one scanned database image for both isolated test suites
+        run: node scripts/prepare-db.mjs --github-env
+      - run: sh ./mvnw -B -ntp verify
+        working-directory: backend
+      - name: Build application images once
+        env:
+          MANULATTICE_MODEL_NAME: synthetic-model
+          MANULATTICE_MODEL_ENDPOINT: http://model-fixture:8001/v1/chat/completions
+        run: >-
+          docker compose -f compose.yaml -f deploy/compose/compose.source.yaml
+          -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml
+          build api web agent
+      - name: Check Agent contracts
+        run: docker run --rm --mount "type=bind,source=$PWD/agent/tests,target=/opt/tests,readonly" "$MANULATTICE_AGENT_IMAGE" python -m unittest discover -s /opt/tests
+      - name: Exercise browser workflows and verify references
+        run: node scripts/verify-source.mjs --images --agent-stub
+      - name: Evaluate all synthetic investigation cases with fresh data
+        run: node scripts/verify-source.mjs --images --agent-eval
+
+  # Temporary collection-only source preview. The three independent source,
+  # prebuild role and typed candidate-output pins and explicit launch mode
+  # are null now; they must be approved before a real single collector run.
+  # Later actual scanner legal/scan/distribution pins remain null. Never
+  # publish the scanner tool, an OCI archive, notice text, or raw reports.
+  shared_scanner_public_only:
+    if: ${{ github.repository == 'WangJinyangX/ManuLattice' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dot7-a4-shared-scanner-public-1229-r2' && github.run_attempt == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Fixed public source contracts (pure only)
+        working-directory: scripts/dot7-shared-scanner
+        run: >-
+          python3 -B -m unittest
+          test_shared_scanner_public_contract.py
+          test_shared_scanner_workflow_gate.py
+          test_shared_scanner_build_collect.py
+          test_shared_scanner_oci.py
+          test_shared_scanner_typed_evidence.py
+          test_shared_scanner_hosted_collect.py
+      - name: Single independently approved public legal-candidate collection
+        id: collect
+        working-directory: scripts/dot7-shared-scanner
+        run: python3 -B shared_scanner_hosted_collect.py
+      - name: Retain only the current typed public candidate evidence
+        if: ${{ success() && steps.collect.outcome == 'success' && steps.collect.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6; existing candidate-inspection.yml pin
+        with:
+          name: dot7-public-scanner-legal-candidates-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dot7-public-scanner-output-${{ github.run_id }}-${{ github.run_attempt }}/candidate-receipt.json
+            ${{ runner.temp }}/dot7-public-scanner-output-${{ github.run_id }}-${{ github.run_attempt }}/public-candidate-inventory.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+          include-hidden-files: false
