@@ -1,0 +1,349 @@
+{
+  "actualBuildAndScannerApproved": false,
+  "adaptedPublicRecipe": {
+    "Dockerfile": {
+      "bytes": 3145,
+      "sha256": "57c7adefc294f4d571e169d32aef9dbbcd57a5c6bdf4174daeabfe2740213c61"
+    },
+    "build-scanner.sh": {
+      "bytes": 9385,
+      "sha256": "2bbbcf85bf3f502d258edc3d07d096515cd185c6290b238f1acf8611b45741c8"
+    },
+    "verify-module.go": {
+      "bytes": 2407,
+      "sha256": "3b6e1e5de92bd14d032597707a83328fd6f4d8871612e78a5a8e35c51d245d5c"
+    }
+  },
+  "artifactScope": "Only exact publicly redistributable static scanner and legally required public source/licenses/notices; no scan raw, logs, secrets, business or other repo data, no full arbitrary cache. If license obligations or same-role evidence unresolved, no tool artifact.",
+  "expectedBinarySHA256": "46af8d7b0ecfcd274103e29e90a935e862bf9707159f8faee8219e4763021e52",
+  "linkedProjection": {
+    "bytes": 59817,
+    "count": 378,
+    "name": "expected-public-linked-modules.json",
+    "sha256": "811abe8b8b16c069e2cf8995c59f0d086059220d10d13a2b381455f7b93807dc"
+  },
+  "mandatoryAdditionalRecipeMembers": [
+    {
+      "bytes": 2302,
+      "origin": {
+        "baseRecipeCommit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "kind": "deterministic-a4-public-auxiliary-adaptation",
+        "publicPreviewFile": "collector-build-recipe.patch"
+      },
+      "path": "source/recipe/collector-build-recipe.patch",
+      "sha256": "1ab12122f862abd9026de0c4e27cc36d5190db50cc9c3a1f4e82fdfef1a8d892"
+    },
+    {
+      "bytes": 20484,
+      "origin": {
+        "baseRecipeCommit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "kind": "deterministic-a4-public-auxiliary-adaptation",
+        "publicPreviewFile": "collect-public-linked-license-candidates.go"
+      },
+      "path": "source/recipe/collect-public-linked-license-candidates.go",
+      "sha256": "a5b8b5bd8619aad51a6b099fd2895d173168d18dbc91d412092716a4b66c74b8"
+    },
+    {
+      "bytes": 59817,
+      "origin": {
+        "baseRecipeCommit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "kind": "deterministic-a4-public-auxiliary-adaptation",
+        "publicPreviewFile": "expected-public-linked-modules.json"
+      },
+      "path": "source/recipe/expected-public-linked-modules.json",
+      "sha256": "811abe8b8b16c069e2cf8995c59f0d086059220d10d13a2b381455f7b93807dc"
+    }
+  ],
+  "mandatoryPublicRecipeMembers": [
+    {
+      "bytes": 2596,
+      "origin": {
+        "commit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "gitBlob": "e3a6ebef93b288d0b0e197d0a55d8959163a057c",
+        "path": "deploy/docker/trivy/Dockerfile",
+        "repository": "WangJinyangX/Vocational-school"
+      },
+      "path": "source/recipe/deploy/docker/trivy/Dockerfile",
+      "sha256": "b352cbed469d82813b86506c6985dd5cf415f0b6366871a01981e124b558442a"
+    },
+    {
+      "bytes": 9291,
+      "origin": {
+        "commit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "gitBlob": "c50abd7032ecd206ab470580e1cecada44821a53",
+        "path": "deploy/docker/trivy/build-scanner.sh",
+        "repository": "WangJinyangX/Vocational-school"
+      },
+      "path": "source/recipe/deploy/docker/trivy/build-scanner.sh",
+      "sha256": "4bcaf56436795ada43bd9eac847538b482186c3d66c2a919d6c4aedd26dc417f"
+    },
+    {
+      "bytes": 2407,
+      "origin": {
+        "commit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+        "gitBlob": "145aae31b51321a8d2b8d8cd65827e647e16bbd2",
+        "path": "deploy/docker/trivy/verify-module.go",
+        "repository": "WangJinyangX/Vocational-school"
+      },
+      "path": "source/recipe/deploy/docker/trivy/verify-module.go",
+      "sha256": "3b6e1e5de92bd14d032597707a83328fd6f4d8871612e78a5a8e35c51d245d5c"
+    }
+  ],
+  "mandatoryRootModificationPaths": {
+    "actual-embedded-go-vendor": [],
+    "go-standard-library": [],
+    "upstream-trivy-and-maintenance": [
+      "source/modifications/root/upstream-trivy-and-maintenance/original-go.mod",
+      "source/modifications/root/upstream-trivy-and-maintenance/original-go.sum",
+      "source/modifications/root/upstream-trivy-and-maintenance/maintained-go.mod",
+      "source/modifications/root/upstream-trivy-and-maintenance/maintained-go.sum",
+      "source/modifications/root/upstream-trivy-and-maintenance/module-changes.patch"
+    ]
+  },
+  "originalRawRetention": "Do not add raw upload. Existing authorized and retrievable exact source/scan originals or properly local independent new image scan must remain available; opaque hash alone not proof.",
+  "priorExactVendorObservations": [
+    {
+      "id": "GO-2026-5026",
+      "modified": "2026-12-21T09:27:57.451873Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "a9fa762f87551937f1cd2651925b10d9a1ff8b246d2de2e8298217efed96a3d4",
+      "priorB3ScopeDecision": "official-go-unicode17-actual-selection",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-5932",
+      "modified": "2026-11-02T22:15:06.677088Z",
+      "module": "golang.org/x/crypto",
+      "officialDetailSHA256": "bd14adfebb433aa5d6f0dfd183f5bd4c42b150813986a38f62893df230088db0",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.52.1-0.20260526024921-9beb694f9766"
+    },
+    {
+      "id": "GO-2026-5942",
+      "modified": "2026-08-17T12:25:32.471119Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "dbef3b4628295f79892bfd2c67c5a9c538f8ce79b73b05d19abfaf75ba957237",
+      "priorB3ScopeDecision": "official-go-backport",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-5970",
+      "modified": "2026-12-19T13:12:48.073289Z",
+      "module": "golang.org/x/text",
+      "officialDetailSHA256": "95752dc5099d331ff845b70318e9de7f3397641ef89ec1e7aa17a7a15e35d7a7",
+      "priorB3ScopeDecision": "accepted-risk-not-fixed",
+      "version": "v0.37.0"
+    },
+    {
+      "id": "GO-2026-6179",
+      "modified": "2026-08-19T12:25:40.780492Z",
+      "module": "golang.org/x/mod",
+      "officialDetailSHA256": "c55f8f6ca4158561f74c59cfbd092cda5f64488fa19ed53b052e485cfc90d0e9",
+      "priorB3ScopeDecision": "official-go-backport",
+      "version": "v0.36.1-0.20261204171627-32bf2f0c693c"
+    },
+    {
+      "id": "GO-2026-6180",
+      "modified": "2026-08-19T12:25:49.995487Z",
+      "module": "golang.org/x/mod",
+      "officialDetailSHA256": "f75344366e873cf8807460aa99d2e03504ce805ddbd37bbd11e8c46575beda89",
+      "priorB3ScopeDecision": "official-go-backport",
+      "version": "v0.36.1-0.20261204171627-32bf2f0c693c"
+    },
+    {
+      "id": "GO-2026-6303",
+      "modified": "2026-12-19T01:12:49.349425Z",
+      "module": "golang.org/x/crypto",
+      "officialDetailSHA256": "117742320ff35e5b86c44f354d319199e7698108206fe1a59462d38502818c7b",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.52.1-0.20260526024921-9beb694f9766"
+    },
+    {
+      "id": "GO-2026-6354",
+      "modified": "2026-09-03T10:10:55.147673Z",
+      "module": "golang.org/x/crypto",
+      "officialDetailSHA256": "35246443decf4cb4265606e92422ccfcab5304a88b7db179547e6fdc601953af",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.52.1-0.20260526024921-9beb694f9766"
+    },
+    {
+      "id": "GO-2026-6355",
+      "modified": "2026-11-23T21:12:30.007987Z",
+      "module": "golang.org/x/crypto",
+      "officialDetailSHA256": "a7da8f4a91e5a851bd35c5b93d45641235e8c61bfadce77662e2d89bd9164c14",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.52.1-0.20260526024921-9beb694f9766"
+    },
+    {
+      "id": "GO-2026-6603",
+      "modified": "2026-12-21T09:27:57.559131Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "1979da88e5feeeec2d8b0b6aa6cfe52a31e8784f2f7f63a298ba5ea27e1f7cd4",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6610",
+      "modified": "2026-12-09T03:42:34.931314Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "3592ff0f87756ffb4ddab475f2496165095f63bc60e1755af6d8a19ff537ac2d",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6611",
+      "modified": "2026-12-21T15:27:37.052416Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "1b3421ffd253b68fa856d4cb35b4f203cbe0455d158eed489bbb1a74ae2782a7",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6612",
+      "modified": "2026-11-23T21:12:28.295006Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "95a913aaa27b16748bee4e19da0feb3ef12a921bf4d9bf16f3bdc4f925e68fff",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6617",
+      "modified": "2026-11-23T21:12:28.960393Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "3bcdae584885df689cdb771753d60ae43f2e222ad3bd942d3d68bed93222a766",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6629",
+      "modified": "2026-12-21T18:40:51.491559Z",
+      "module": "golang.org/x/text",
+      "officialDetailSHA256": "f68972733742d6242cad96bce69377fb3b638262cbdeb1e6f9a0214eff8c2ccf",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.37.0"
+    },
+    {
+      "id": "GO-2026-6860",
+      "modified": "2026-12-21T18:41:01.000836Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "e614e9c86a00e7092936fbc9e181b84ae3f9f099c7fa401cd94798b7d27d2bb4",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-6866",
+      "modified": "2026-10-27T21:45:08.978077Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "b1f3bb87aef858b61fb345700d0f637291712835bcc45431d6a30a84bbfa51c5",
+      "priorB3ScopeDecision": "not-materialized-old-vendor-package",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-7051",
+      "modified": "2026-12-21T06:40:54.146002Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "13a59815dfa3b18aa9772b21b5f618c43fe7891295d5136f5cade462973e6110",
+      "priorB3ScopeDecision": "official-go-backport",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    },
+    {
+      "id": "GO-2026-7052",
+      "modified": "2026-12-21T06:40:43.651981Z",
+      "module": "golang.org/x/net",
+      "officialDetailSHA256": "d905ab99fe76ac5a7bce6c2915c14e4b4f7cd0b20ea745097f899f345e2de347",
+      "priorB3ScopeDecision": "official-stdlib-backport-no-old-http2-root",
+      "version": "v0.55.1-0.20261201025511-4a8894ccf416"
+    }
+  ],
+  "priorScopeNotCurrentAuthorization": true,
+  "publicRecipe": {
+    "commit": "20002ed8a7612b09faa890fd2e94ad43085f289b",
+    "files": {
+      "deploy/docker/trivy/Dockerfile": {
+        "bytes": 2596,
+        "gitBlob": "e3a6ebef93b288d0b0e197d0a55d8959163a057c",
+        "sha256": "b352cbed469d82813b86506c6985dd5cf415f0b6366871a01981e124b558442a"
+      },
+      "deploy/docker/trivy/build-scanner.sh": {
+        "bytes": 9291,
+        "gitBlob": "c50abd7032ecd206ab470580e1cecada44821a53",
+        "sha256": "4bcaf56436795ada43bd9eac847538b482186c3d66c2a919d6c4aedd26dc417f"
+      },
+      "deploy/docker/trivy/verify-module.go": {
+        "bytes": 2407,
+        "gitBlob": "145aae31b51321a8d2b8d8cd65827e647e16bbd2",
+        "sha256": "3b6e1e5de92bd14d032597707a83328fd6f4d8871612e78a5a8e35c51d245d5c"
+      },
+      "scripts/release/go_vendor_scope.json": {
+        "bytes": 35995,
+        "gitBlob": "39a797e0e08a32b8c7aead347dd7aa7e0d8f4778",
+        "sha256": "9f98c41e9b8167aaf6f2a9dacc7c7c1f2a4c7da6befbb4b55ad92af64e9bab58"
+      },
+      "scripts/release/scanner_identity.py": {
+        "bytes": 32327,
+        "gitBlob": "6f8ae64f29e486df4ecbea20371cd2eea7527441",
+        "sha256": "86ade7c42509c4a93076c80ccd95d65a062f7bf3e01bc971055db27d2fa15898"
+      },
+      "scripts/release/scanner_module_audit.py": {
+        "bytes": 14604,
+        "gitBlob": "7704c0a868c3d3acd04f222401ad3cbe3ca919c4",
+        "sha256": "3b31b5704dc3ce507aa4b2063045b877e0de47e93e9b2940cb38c595059c91aa"
+      },
+      "scripts/release/scanner_tool_materials.py": {
+        "bytes": 15692,
+        "gitBlob": "56b521bf2f8073f8ccae95e52e2a2c1755e33c59",
+        "sha256": "d8f365328dfa448ffeaafa135b16628b7f1965bc1d5741c6012ad4270e728741"
+      },
+      "scripts/release/scanner_tool_vendor_scope.py": {
+        "bytes": 13372,
+        "gitBlob": "f6e97ad3b7e78239f8bd613cf6f343178f014035",
+        "sha256": "902fc1bde5ab248a94ee5fcacc73149ba233872b06e6c95e1fa0f0b2322c0bd0"
+      }
+    },
+    "note": "Exact public source input references only. Do not read or export the B3 project or private original evidence. Do not reuse B3 product-specific risk decisions automatically.",
+    "repository": "WangJinyangX/Vocational-school"
+  },
+  "reviewedActualModificationRosterSHA256": null,
+  "reviewedActualRoleRiskSHA256": "ca9f889e3f6f97bf953e6880512580405942922208f027c9f5eb9d6a7fcfd29a",
+  "reviewedArtifactAllowlistSHA256": null,
+  "reviewedCandidateEvidencePolicySHA256": "4d844016e5938b5b77d59bfb86d932f9282e4c87756d098394131f80fc2575ce",
+  "reviewedCompleteLicenseProofSHA256": null,
+  "reviewedCorrespondingSourceRequestsSHA256": null,
+  "reviewedLaunchMode": "collect-public-license-evidence-only",
+  "reviewedPhysicalScanProofSHA256": null,
+  "reviewedSourcePlanSHA256": "e25e6cd46610faf4cb9ef79cf529cc4373ec1081ff405c191b75cc25263eb859",
+  "schema": "dot7-a4-shared-public-scanner-source-preview-v3",
+  "scope": "Public tool source preview only, no formal candidate or real execution approval",
+  "sourcePreparationStageOnly": true,
+  "toolchain": {
+    "archive": "go1.27.5.linux-amd64.tar.gz",
+    "bytes": 70771336,
+    "expectedCGOEnabled": false,
+    "officialTag": "f5502b774a978526436e7e00b1ddcdd37467d183",
+    "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+    "target": "linux/amd64"
+  },
+  "upstream": {
+    "commit": "4443afacf0ed5869ea54462418ba06d9aaecdc0d",
+    "goModH1": "h1:5WMgMqgGT+eOqlX8euvJPYlBSaQFIHw+6FxlSlLfJV4=",
+    "module": "github.com/aquasecurity/trivy",
+    "moduleH1": "h1:B3EW+sy125g++U1Qp6L4WUd1Yw4JKMM1KI7hQxH+oIA=",
+    "originalGoModSHA256": "530e378bcaf0b598f107d39c5b0bbf76f4316617b45964d7f6f9bdab8c1b9d52",
+    "rootLicenseSHA256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "version": "v0.77.0"
+  },
+  "workflow": {
+    "baseMain": "972bf6bdc814e5318723270a28d696878c9880f3",
+    "contentsPermission": "read",
+    "existingState": "active",
+    "existingWorkflowID": 439357355,
+    "existingWorkflowPath": ".github/workflows/checks.yml",
+    "expectedJob": "shared_scanner_public_only",
+    "expectedWorkflowRef": "WangJinyangX/ManuLattice/.github/workflows/checks.yml@refs/heads/dot7-a4-shared-scanner-public-1229-r4",
+    "manualEventOnly": true,
+    "persistCheckoutCredentials": false,
+    "proposedTempBranch": "dot7-a4-shared-scanner-public-1229-r4",
+    "protectedMainAndFormalHeadUnchanged": "31f3b310807179bc2dc1c9d880df85310c37edf3",
+    "repository": "WangJinyangX/ManuLattice"
+  }
+}
