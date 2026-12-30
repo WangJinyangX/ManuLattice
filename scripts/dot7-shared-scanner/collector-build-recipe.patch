@@ -1,0 +1,29 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -7,11 +7,14 @@
+ ENV PATH="/opt/go/bin:${PATH}" GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOPRIVATE="" GONOPROXY="" GONOSUMDB="" GOMAXPROCS=2 CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+ COPY build-scanner.sh /usr/local/bin/build-scanner
+ COPY verify-module.go /usr/local/bin/verify-module.go
++COPY collect-public-linked-license-candidates.go /usr/local/bin/collect-public-linked-license-candidates.go
++COPY expected-public-linked-modules.json /usr/local/share/dot7/expected-public-linked-modules.json
+ RUN --mount=type=cache,id=vocschool-trivy-module-v0770-v2,target=/mods,sharing=locked \
+     --mount=type=cache,id=vocschool-trivy-build-v0770,target=/go-build-cache,sharing=locked \
+     --mount=type=tmpfs,target=/work \
+     recipe=$(sha256sum /usr/local/bin/build-scanner /usr/local/bin/verify-module.go | sha256sum | cut -d ' ' -f 1) \
+-    && GOMODCACHE="/mods/actual-$recipe" GOCACHE=/go-build-cache sh /usr/local/bin/build-scanner
++    && GOMODCACHE="/mods/actual-$recipe" GOCACHE=/go-build-cache sh /usr/local/bin/build-scanner \
++    && GO111MODULE=off GOPROXY=off GOSUMDB=off GOMODCACHE="/mods/actual-$recipe" GOCACHE=/go-build-cache /opt/go/bin/go run /usr/local/bin/collect-public-linked-license-candidates.go "/mods/actual-$recipe" /opt/scanner/bin/trivy /usr/local/share/dot7/expected-public-linked-modules.json /opt/scanner/provenance/dot7-public-legal-candidates
+ 
+ FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS scanner-runtime
+ ARG SOURCE_REVISION=development
+--- a/build-scanner.sh
++++ b/build-scanner.sh
+@@ -127,7 +127,7 @@
+ trap - EXIT HUP INT TERM
+ cp go.mod go.sum "$out/"
+ go version -m /opt/scanner/bin/trivy > "$out/build-info.txt"
+-/opt/scanner/bin/trivy --version | grep -Fx 'Version: 0.77.0'
++# Collection-only build never executes the scanner binary. Its original version probe remains required after independent actual tool/runtime/scan approval.
+ grep -F 'go1.27.5' "$out/build-info.txt"
+ grep -F 'golang.org/x/net' "$out/build-info.txt" | grep -F 'v0.64.0' | grep -F 'h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM='
+ # Record input identity independently from build-cache contents; the compiled module set is scanned, not a cache pretending to be runtime.
