@@ -24,6 +24,7 @@ docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.ima
 ```sh
 python3 -B scripts/prepare_maintained_native.py && \
 export MANULATTICE_MAINTAINED_NATIVE_CONTEXT=.local/release/maintained-native/verified-900b7c6f && \
+python3 -B scripts/prepare_api_runtime_apk.py --official-fetch-if-absent && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml build db api web agent && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml up -d --no-build --wait
 ```

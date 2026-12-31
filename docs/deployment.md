@@ -133,7 +133,10 @@ MANULATTICE_AGENT_IMAGE=manulattice-agent:manulattice-source-dev
 
 后端源码构建默认仍经 Maven Central 等官方仓库正常解析。已验证的同一 POM 的精确公开 JAR 可单独放入 Git 忽略的 `backend/.maven-materials/`（文件名为对应锁中 SHA256 加 `.jar`）；只有锁内完整原包集合和大小、SHA1、SHA256、CRC 全部吻合才允许预填充构建内的独立 Maven 仓库。正常 Maven 打包、实际依赖清单及阶段扫描仍继续，正式镜像安装无需此目录。
 
+API 源码构建先准备 [固定的 Alpine SQLite 公共 APK](../backend/docker/api-runtime-sqlite-lock.json)。已有同一份官方原包时，可先执行 `python -B scripts/prepare_api_runtime_apk.py --from-local <APK文件路径>`；以下命令仅在精确原包尚未预置时从唯一锁定的官方地址获取，版本或摘要不符即停止。发布镜像安装不需要此步骤。
+
 ```sh
+python3 -B scripts/prepare_api_runtime_apk.py --official-fetch-if-absent && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build db api web && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml up -d --no-build --wait && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml run --rm --no-deps bootstrap bootstrap east East-Factory Asia/Shanghai east-admin

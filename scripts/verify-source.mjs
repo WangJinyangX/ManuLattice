@@ -165,6 +165,9 @@ try {
     reportCandidate('Web', env.MANULATTICE_WEB_IMAGE)
     if (agentMode) reportCandidate('Agent', env.MANULATTICE_AGENT_IMAGE)
   } else {
+    const python = process.platform === 'win32' ? 'python' : 'python3'
+    const runtimeApk = spawnSync(python, ['-B', 'scripts/prepare_api_runtime_apk.py', '--official-fetch-if-absent'], { cwd: root, stdio: 'inherit', shell: false })
+    assert.equal(runtimeApk.status, 0, 'Prepare the exact API runtime public APK before source build')
     buildStarted = true
     compose(['build', 'api', 'web', ...(agentMode ? ['agent'] : [])])
   }
