@@ -29,9 +29,13 @@ RUN --network=none --mount=type=bind,source=.runtime-apk-materials,target=/verif
     test "$(wc -c < "$apkfile")" -eq 892013; \
     printf '%s  %s\n' '93d16d4a173b7aedc8942e3601a097ecab66968d51ab6b7155e9e5052836f64e' "$apkfile" | sha256sum -c -; \
     apk verify "$apkfile"; \
-    installed="$(apk info -v sqlite-libs)"; \
-    case "$installed" in sqlite-libs-3.54.1-r1) apk add --no-network --no-cache "$apkfile" ;; sqlite-libs-3.54.1-r2) : ;; *) echo "Unexpected SQLite baseline for this maintenance role" >&2; exit 1 ;; esac; \
-    test "$(apk info -v sqlite-libs)" = sqlite-libs-3.54.1-r2; \
+    installed_sqlite_version() { \
+      test -f /lib/apk/db/installed && test "$(wc -c < /lib/apk/db/installed)" -le 8388608 && \
+      awk 'BEGIN { RS=""; FS="\n" } { p=0; v=0; is_sqlite=0; ver=""; for (k=1; k<=NF; k++) { if (substr($k,1,2)=="P:") { p++; if ($k=="P:sqlite-libs") is_sqlite=1 } if (substr($k,1,2)=="V:") { v++; ver=substr($k,3) } } if (is_sqlite) { if (p!=1 || v!=1 || ver=="") bad=1; else { matches++; version=ver } } } END { if (bad || matches!=1 || version=="") exit 1; print version }' /lib/apk/db/installed; \
+    }; \
+    installed="$(installed_sqlite_version)"; \
+    case "$installed" in 3.54.1-r1) apk add --no-network --no-cache "$apkfile" ;; 3.54.1-r2) : ;; *) echo "Unexpected SQLite baseline for this maintenance role" >&2; exit 1 ;; esac; \
+    test "$(installed_sqlite_version)" = 3.54.1-r2; \
     test "$(readlink /usr/lib/libsqlite3.so.0)" = libsqlite3.so.3.54.1; \
     test "$(wc -c < /usr/lib/libsqlite3.so.3.54.1)" -eq 1664912; \
     printf '%s  %s\n' 'e11d05713874376efe356ff056679d86ef27ed04a527e08e65ec6ff5e0396cae' /usr/lib/libsqlite3.so.3.54.1 | sha256sum -c -
