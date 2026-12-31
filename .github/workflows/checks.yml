@@ -28,10 +28,14 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.19.0'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
+      - run: node web/npm-materials.mjs prepare
+      - run: node web/npm-materials.mjs seed-host
+      - run: npm ci --offline --cache="$GITHUB_WORKSPACE/.local/npm-transport-host-cache" --no-audit --no-fund
+        working-directory: web
+      - run: npm audit --audit-level=low --registry=https://registry.npmjs.org
         working-directory: web
       - run: npm run build
         working-directory: web
@@ -43,6 +47,8 @@ jobs:
         run: node scripts/prepare-db.mjs --github-env
       - run: sh ./mvnw -B -ntp verify
         working-directory: backend
+      - name: Prepare exact maintained native dependency
+        run: python3 -B scripts/prepare_maintained_native.py --github-env
       - name: Build application images once
         env:
           MANULATTICE_MODEL_NAME: synthetic-model

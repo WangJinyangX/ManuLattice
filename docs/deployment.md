@@ -87,6 +87,8 @@ networks:
 
 ### 升级与回退
 
+**从 v0.4.3 升到 v0.5.0**：等 v0.5.0 在正式发行页可见后再操作，不要把分支镜像当正式版。这次更改的是交期调查的计算范围：同一订单行的全部开放普通批次参与缺料计算，明细仍最多展示 30 个。既有 Flyway V6、角色和卷布局不变，无需重置数据库。保留原项目名、卷与网络映射、挂载、镜像摘要及启停状态。在停写点先备份并恢复到独立空卷，比较表和业务记录指纹，再验证原版本可用这份恢复数据启动；通过后才切换日常环境。按同版发行摘要拉取 API、Web、Agent，数据库从该标签的配方构建。用隔离合成订单验证「31 个批次里仅最后一个缺料」，不要在日常数据里造单。切换后读回原工厂、成员关系、迁移记录及业务指纹；若验证失败而实际产生了新写入，先保全新数据，再用退回计划恢复，不能以旧快照覆盖新写入。只在复验通过后退役本轮临时恢复卷和备份。
+
 **从 v0.4.2 升级到 v0.4.3**。角色初始化文件从 `ops/` 移至 [deploy/postgres/](../deploy/postgres/)，容器内仍挂载到 `/provision`。使用自定义挂载时同步更换宿主路径，并重建 `db-init` 容器。两版均使用 PostgreSQL 18.7 Alpine 与 Flyway V6；本次源码没有新增或改写迁移。先停写并备份，在独立空卷验证恢复。保留原 Compose 项目名、卷映射、凭据、挂载及旧镜像引用，使用新检出的 `deploy/compose/` 覆盖文件和同一组新应用镜像。正式镜像仅在发布后拉取。核对登录、原工厂和业务记录后恢复写入；回退前保全新增数据，按原 v0.4.2 配置及已验证的备份/卷恢复。尚未完成实际升级验收时不要在日常实例直接切换。
 
 使用新编排之前先构建本地数据库镜像，并按照隔离恢复结果验证新旧卷兼容性。数据库进程不再依赖 root 初始化权限；已有 Alpine 数据目录须由 UID 70 拥有并保持其 PostgreSQL 所需的受限权限。不同 UID 的旧数据卷（例如 Trixie）应按下文逻辑恢复到独立新卷，不在原卷上强行变更所有权。不要将 `docker compose pull` 的默认行为用于本地数据库服务；仅拉取三个正式应用镜像。
@@ -126,6 +128,10 @@ MANULATTICE_API_IMAGE=manulattice-api:manulattice-source-dev
 MANULATTICE_WEB_IMAGE=manulattice-web:manulattice-source-dev
 MANULATTICE_AGENT_IMAGE=manulattice-agent:manulattice-source-dev
 ```
+
+源码构建如需减少 Docker 内重复访问 npm 仓库，可先在项目根目录使用 Node.js 24.24.0 执行 `node web/npm-materials.mjs prepare`。它根据同一锁文件从官方 npm 仓库取得 Linux amd64/glibc 所需的公开原包并逐件检查摘要，原包仅存于被 Git 忽略的 `web/.npm-materials/`。未预取时仍支持 Docker 构建内从同一官方来源取得材料。构建继续执行标准 npm 安装、生命周期和清点；在线依赖审计单独运行。正式镜像安装无需此步骤。
+
+后端源码构建默认仍经 Maven Central 等官方仓库正常解析。已验证的同一 POM 的精确公开 JAR 可单独放入 Git 忽略的 `backend/.maven-materials/`（文件名为对应锁中 SHA256 加 `.jar`）；只有锁内完整原包集合和大小、SHA1、SHA256、CRC 全部吻合才允许预填充构建内的独立 Maven 仓库。正常 Maven 打包、实际依赖清单及阶段扫描仍继续，正式镜像安装无需此目录。
 
 ```sh
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml build db api web && \

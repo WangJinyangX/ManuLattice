@@ -18,6 +18,9 @@ runs:
           exit 1
         fi
         mkdir -p .local/release
+        maintained_native_context=$(python3 -B scripts/prepare_maintained_native.py)
+        export MANULATTICE_MAINTAINED_NATIVE_CONTEXT="$maintained_native_context"
+        printf 'MANULATTICE_MAINTAINED_NATIVE_CONTEXT=%s\n' "$maintained_native_context" >> "$GITHUB_ENV"
         for component in api web agent; do
           ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manulattice-${component}:${RELEASE_VERSION}"
           printf 'MANULATTICE_%s_IMAGE=%s\n' "${component^^}" "$ref"
@@ -25,22 +28,9 @@ runs:
         set -a
         source .local/release/images.env
         set +a
-        cat > .local/release/compose.labels.yaml <<'EOF'
-        x-release: &release
-          platform: linux/amd64
-          build:
-            labels:
-              org.opencontainers.image.revision: ${GITHUB_SHA}
-              org.opencontainers.image.version: ${RELEASE_VERSION}
-        services:
-          api: *release
-          web: *release
-          agent: *release
-        EOF
-        MANULATTICE_MODEL_ENDPOINT=http://model-fixture:8001/v1/chat/completions \
-        MANULATTICE_MODEL_NAME=synthetic-model \
-          docker compose -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml \
-            -f deploy/compose/compose.agent.source.yaml -f .local/release/compose.labels.yaml build api web agent
+        export MANULATTICE_BUILD_RUN="run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        printf 'MANULATTICE_BUILD_RUN=%s\n' "$MANULATTICE_BUILD_RUN" >> "$GITHUB_ENV"
+        python3 -B scripts/build_candidate_stages.py apps
         for ref in "$MANULATTICE_API_IMAGE" "$MANULATTICE_WEB_IMAGE" "$MANULATTICE_AGENT_IMAGE"; do
           docker image inspect "$ref" --format '{{json .RootFS.Layers}} {{.Id}} {{.Os}}/{{.Architecture}}' \
             >> .local/release/candidate-identities.txt
@@ -49,11 +39,16 @@ runs:
     - name: Prepare exact scanned local database dependency
       shell: bash
       run: node scripts/prepare-db.mjs --github-env
+    - name: Retain and scan exact candidate build stages and original platform bases
+      shell: bash
+      run: python3 -B scripts/scan_candidate_stages.py
     - name: Validate exact candidate images
       shell: bash
       run: |
         set -euo pipefail
-        npm --prefix web ci
+        node web/npm-materials.mjs seed-host
+        npm --prefix web ci --offline --cache="$PWD/.local/npm-transport-host-cache" --no-audit --no-fund
+        (cd web && npm audit --audit-level=low --registry=https://registry.npmjs.org)
         (cd web && npx playwright install --with-deps chromium)
         node scripts/verify-source.mjs --images --agent-stub
         (cd web && npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org)

@@ -68,6 +68,9 @@ class IdentityIntegrationTest {
     private static ServletWebServerApplicationContext app;
     private static JdbcTemplate migrationDb;
     private static JdbcTemplate runtimeDb;
+
+    static javax.sql.DataSource isolatedRuntimeSource() { return runtimeDb.getDataSource(); }
+    static io.manulattice.production.OrderFulfillment isolatedOrderFulfillment() { return app.getBean(io.manulattice.production.OrderFulfillment.class); }
     private static String baseUrl;
     private static String east;
     private static String west;
@@ -286,6 +289,16 @@ class IdentityIntegrationTest {
                 Map.of("version",1,"reason","已经完成审批的收货"),UUID.randomUUID()),409,"STATE_CONFLICT");
 
         var secondDelivery = Map.of("version",3,"lines",List.of(delivery(line,source,"SECOND-STAGE2","50")));
+        // A genuinely locked order must reject this command without writing or blind retries,
+        // even when the PostgreSQL driver does not classify SQLSTATE 55P03 as a Spring lock exception.
+        try (var hold=runtimeDb.getDataSource().getConnection()) {
+            hold.setAutoCommit(false);
+            try (var q=hold.prepareStatement("SELECT id FROM purchase_order WHERE factory_id=? AND id=? FOR UPDATE")) {
+                q.setObject(1,UUID.fromString(east)); q.setObject(2,UUID.fromString(order));
+                try(var rows=q.executeQuery()) { assertThat(rows.next()).isTrue(); }
+                assertFailure(warehouse.submit(factory(east)+receive,secondDelivery,UUID.randomUUID()),409,"RESOURCE_BUSY");
+            } finally { hold.rollback(); }
+        }
         var competing = race(() -> warehouse.submit(factory(east)+receive,secondDelivery,UUID.randomUUID()),
                 () -> secondWarehouse.submit(factory(east)+receive,secondDelivery,UUID.randomUUID()));
         assertThat(competing.stream().map(HttpResponse::statusCode)).containsExactlyInAnyOrder(200,409);

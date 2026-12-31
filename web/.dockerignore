@@ -10,3 +10,8 @@
 !licenses/
 licenses/**
 !licenses/vue-devtools-api-6.6.4.LICENSE
+!npm-materials.mjs
+!.npm-materials/
+.npm-materials/**
+!.npm-materials/.gitignore
+!.npm-materials/*.tgz

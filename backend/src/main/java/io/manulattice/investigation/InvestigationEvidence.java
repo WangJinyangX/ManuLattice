@@ -16,7 +16,6 @@ import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -169,26 +168,37 @@ class InvestigationEvidence {
         String description="订单 %s；成品 %s；承诺日期 %s；已发 %s；待发 %s；本行放行可用 %s；成品待终检 %s；成品隔离 %s；%s。"
                 .formatted(line.get("number"),line.get("materialCode"),due,line.get("shipped"),line.get("pending"),
                         line.get("available"),line.get("awaiting"),line.get("isolated"),timing);
-        String order=bundle.add(id,line.get("version")+":"+line.get("order_version"),description,path);
-        bundle.fact("delivery-state",description,order);
         UUID work=id(line,"workId");
         UUID bom=id(line,"bomId");
-        if(closed||bom==null) return;
-        long unallocated=Long.parseLong((String)line.get("unallocated"));
-        var demand=new ArrayList<Map<String,Object>>();
-        if(unallocated>0) demand.addAll(orders.demand(factory,bom,unallocated,null));
-        List<Map<String,Object>> executions=work==null?List.of():jdbc.queryForList("""
-                SELECT id,number,version,target,state,rework_lot_id FROM execution_batch
-                WHERE factory_id=? AND work_order_id=? AND state IN ('PLANNED','RUNNING') ORDER BY number,id LIMIT 31
+        List<Map<String,Object>> visible=closed||bom==null||work==null?List.of():jdbc.queryForList("""
+                SELECT id,number,count(*) OVER () AS open_count,
+                       count(*) FILTER (WHERE rework_lot_id IS NULL) OVER () AS demand_count
+                FROM execution_batch WHERE factory_id=? AND work_order_id=? AND state IN ('PLANNED','RUNNING')
+                ORDER BY number,id LIMIT 30
                 """,factory,work);
-        if(executions.size()>30) bundle.truncated=true;
-        var visible=executions.stream().limit(30).toList();
-        for(var execution:visible) {
-            if(execution.get("rework_lot_id")==null) {
-                demand.addAll(orders.demand(factory,bom,number(execution,"target"),id(execution,"id")));
-            }
+        long open=visible.isEmpty()?0:number(visible.getFirst(),"open_count");
+        long eligible=visible.isEmpty()?0:number(visible.getFirst(),"demand_count");
+        if(open>visible.size()) bundle.truncated=true;
+        long unallocated=Long.parseLong((String)line.get("unallocated"));
+        List<Map<String,Object>> materialRows=closed||bom==null?List.of():
+                DeliveryMaterialDemand.summarize(jdbc,factory,bom,work,unallocated);
+        long materials=materialRows.isEmpty()?0:number(materialRows.getFirst(),"material_count");
+        long insufficient=materialRows.isEmpty()?0:number(materialRows.getFirst(),"insufficient_count");
+        if(materials>materialRows.size()) bundle.truncated=true;
+        if(!closed&&bom!=null) description+=" 原料需求计算覆盖未分配额度 %s 和全部 %s 个开放非返工执行批，共核算 %s 种原料，其中供给不足 %s 种。工序明细取 %s/%s 个开放批，原料和工序明细按引用预算展示。"
+                .formatted(unallocated,eligible,materials,insufficient,visible.size(),open);
+        String order=bundle.add(id,line.get("version")+":"+line.get("order_version"),description,path);
+        bundle.fact("delivery-state",description,order);
+        if(closed||bom==null) return;
+        for(var part:materialRows) {
+            UUID material=id(part,"material_id");
+            String figure=(String)part.get("shortage");
+            String text="本订单行的原料 %s：未分配额度和在途生产扣除消耗、线边可用量和预留后尚需 %s %s，放行可用 %s %s，缺料 %s %s，未收采购 %s %s。"
+                    .formatted(part.get("code"),part.get("required"),part.get("unit"),part.get("available"),part.get("unit"),
+                            figure,part.get("unit"),part.get("inbound"),part.get("unit"));
+            var source=bundle.add("material-"+material+"-本订单行的",bom.toString(),text,path);
+            if(!"0".equals(figure)) bundle.fact("shortage-"+material+"-本订单行的",text,source);
         }
-        needs(bundle,path,bom,demand,executions.size()>30?"已核查部分的":"本订单行的");
         for(var execution:visible) {
             UUID run=id(execution,"id");
             String executionPath="/trace/execution/"+run;
@@ -218,24 +228,6 @@ class InvestigationEvidence {
                     bundle.fact("downtime-"+step+"-"+downtime,detail,source,stop);
                 }
             }
-        }
-    }
-
-    private void needs(Bundle bundle,String path,UUID bom,List<Map<String,Object>> parts,String context) {
-        // Reservations and consumption belong to one run, but available stock is shared by the whole line.
-        var grouped=parts.stream().collect(Collectors.groupingBy(
-                row->id(row,"materialId"),LinkedHashMap::new,Collectors.toList()));
-        for(var entry:grouped.entrySet()) {
-            UUID material=entry.getKey();
-            var part=entry.getValue().getFirst();
-            var need=entry.getValue().stream().map(row->new BigInteger((String)row.get("remaining")))
-                    .reduce(BigInteger.ZERO,BigInteger::add);
-            String figure=need.subtract(new BigInteger((String)part.get("available"))).max(BigInteger.ZERO).toString();
-            String text="%s原料 %s：未分配额度和在途生产扣除消耗、线边可用量和预留后尚需 %s %s，放行可用 %s %s，缺料 %s %s，未收采购 %s %s。"
-                    .formatted(context,part.get("code"),need,part.get("unit"),part.get("available"),part.get("unit"),
-                            figure,part.get("unit"),part.get("inbound"),part.get("unit"));
-            var source=bundle.add("material-"+material+"-"+context,bom.toString(),text,path);
-            if(!"0".equals(figure)) bundle.fact("shortage-"+material+"-"+context,text,source);
         }
     }
 

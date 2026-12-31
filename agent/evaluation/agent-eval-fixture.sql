@@ -13,7 +13,7 @@ ON CONFLICT DO NOTHING;
 
 INSERT INTO material(factory_id,id,code,name,unit)
 SELECT :'factory',pg_temp.eval_id(name),'EVAL-'||upper(name),name,'件'
-FROM unnest(ARRAY['raw','ready','product','stocked-product']) name;
+FROM unnest(ARRAY['raw','ready','product','stocked-product','scope-raw','scope-product']) name;
 INSERT INTO stock_warehouse(factory_id,id,code,name) VALUES (:'factory',pg_temp.eval_id('warehouse'),'EVAL-W','评测仓');
 INSERT INTO stock_location(factory_id,id,warehouse_id,code,name)
 VALUES (:'factory',pg_temp.eval_id('location'),pg_temp.eval_id('warehouse'),'EVAL-L','评测库位');
@@ -43,13 +43,14 @@ FROM (VALUES ('parent',0),('released',0),('held',10),('unused',5),('ready-lot',5
 INSERT INTO customer(factory_id,id,code,name) VALUES (:'factory',pg_temp.eval_id('customer'),'EVAL-C','合成客户');
 INSERT INTO bill_of_materials(factory_id,id,material_id,revision,state)
 SELECT :'factory',pg_temp.eval_id('bom-'||product),pg_temp.eval_id(product),1,'PUBLISHED'
-FROM unnest(ARRAY['product','stocked-product']) product;
+FROM unnest(ARRAY['product','stocked-product','scope-product']) product;
 INSERT INTO bom_component(factory_id,bom_id,material_id,units)
 VALUES (:'factory',pg_temp.eval_id('bom-product'),pg_temp.eval_id('raw'),1),
-       (:'factory',pg_temp.eval_id('bom-stocked-product'),pg_temp.eval_id('ready'),1);
+       (:'factory',pg_temp.eval_id('bom-stocked-product'),pg_temp.eval_id('ready'),1),
+       (:'factory',pg_temp.eval_id('bom-scope-product'),pg_temp.eval_id('scope-raw'),1);
 INSERT INTO process_route(factory_id,id,material_id,revision,state)
 SELECT :'factory',pg_temp.eval_id('route-'||product),pg_temp.eval_id(product),1,'PUBLISHED'
-FROM unnest(ARRAY['product','stocked-product']) product;
+FROM unnest(ARRAY['product','stocked-product','scope-product']) product;
 
 CREATE TEMP TABLE eval_orders ON COMMIT DROP AS
 SELECT * FROM (VALUES
@@ -58,7 +59,7 @@ SELECT * FROM (VALUES
     ('shipped','product','SHIPPED',40,40,-5),('draft','product','DRAFT',12,0,5),
     ('awaiting','product','CONFIRMED',40,0,5),('isolated','product','CONFIRMED',40,0,5),
     ('scrapped','product','CONFIRMED',40,0,5),('split','product','PARTIAL',20,20,-5),
-    ('closed','product','CLOSED',13,8,-5),
+    ('closed','product','CLOSED',13,8,-5),('open-scope','scope-product','CONFIRMED',31,0,5),
     ('large','product','PARTIAL',102,51,5)) orders(label,product,state,quantity,shipped,due_offset);
 INSERT INTO sales_order(factory_id,id,customer_id,number,due_date,state)
 SELECT :'factory',pg_temp.eval_id('order-'||label),pg_temp.eval_id('customer'),'EVAL-SO-'||upper(label),
@@ -85,6 +86,29 @@ FROM (VALUES ('shortage',60,'FINISHED',60),('shipped',40,'FINISHED',40),('large'
              ('awaiting',40,'FINISHED',40),('isolated',40,'FINISHED',40),('scrapped',40,'FINISHED',40),
              ('split',20,'FINISHED',20),('closed',8,'FINISHED',8),
              ('downtime',10,'PLANNED',0),('combined',30,'PLANNED',0)) batch(label,target,state,produced);
+-- Independent D12 receipt: 30 released stock units, all reserved exclusively by
+-- the displayed first 30 normal runs. The actual 31st run alone needs one unit.
+-- A distinct material/PO/lot prevents these receipts from changing legacy cases.
+INSERT INTO purchase_application(factory_id,id,supplier_id,currency,reason,state)
+VALUES (:'factory',pg_temp.eval_id('scope-app'),pg_temp.eval_id('supplier'),'CNY','D12','APPROVED');
+INSERT INTO purchase_order(factory_id,id,application_id,supplier_id,currency,state)
+VALUES (:'factory',pg_temp.eval_id('scope-po'),pg_temp.eval_id('scope-app'),pg_temp.eval_id('supplier'),'CNY','RECEIVED');
+INSERT INTO purchase_order_line(factory_id,id,order_id,material_id,quantity,received,unit_price)
+VALUES (:'factory',pg_temp.eval_id('scope-pol'),pg_temp.eval_id('scope-po'),pg_temp.eval_id('scope-raw'),30,30,1);
+INSERT INTO goods_receipt(factory_id,id,order_id) VALUES (:'factory',pg_temp.eval_id('scope-receipt'),pg_temp.eval_id('scope-po'));
+INSERT INTO goods_receipt_line(factory_id,id,receipt_id,order_id,order_line_id,material_id,location_id,supplier_lot,quantity,unit_price,currency)
+VALUES (:'factory',pg_temp.eval_id('scope-in'),pg_temp.eval_id('scope-receipt'),pg_temp.eval_id('scope-po'),
+        pg_temp.eval_id('scope-pol'),pg_temp.eval_id('scope-raw'),pg_temp.eval_id('location'),'SCOPE-30',30,1,'CNY');
+INSERT INTO stock_lot(factory_id,id,number,material_id,receipt_line_id,state)
+VALUES (:'factory',pg_temp.eval_id('scope-lot'),'EVAL-SCOPE-LOT',pg_temp.eval_id('scope-raw'),pg_temp.eval_id('scope-in'),'RELEASED');
+INSERT INTO stock_balance(factory_id,lot_id,location_id,on_hand,reserved)
+VALUES (:'factory',pg_temp.eval_id('scope-lot'),pg_temp.eval_id('location'),30,30);
+INSERT INTO execution_batch(factory_id,id,work_order_id,target,number,state)
+SELECT :'factory',pg_temp.eval_id('scope-run-'||i),pg_temp.eval_id('work-open-scope'),1,
+       'EVAL-SCOPE-'||lpad(i::text,3,'0'),'PLANNED' FROM generate_series(1,31) i;
+INSERT INTO stock_reservation(factory_id,id,lot_id,location_id,demand_id,quantity,execution_id)
+SELECT :'factory',pg_temp.eval_id('scope-reservation-'||i),pg_temp.eval_id('scope-lot'),pg_temp.eval_id('location'),
+       pg_temp.eval_id('line-open-scope'),1,pg_temp.eval_id('scope-run-'||i) FROM generate_series(1,30) i;
 INSERT INTO stock_lot(factory_id,id,number,material_id,execution_id,state)
 SELECT :'factory',pg_temp.eval_id('output-'||label),'EVAL-OUT-'||upper(label),pg_temp.eval_id('product'),pg_temp.eval_id('run-'||label),
        CASE label WHEN 'awaiting' THEN 'PENDING_INSPECTION' WHEN 'isolated' THEN 'ISOLATED' WHEN 'scrapped' THEN 'SCRAPPED' ELSE 'RELEASED' END

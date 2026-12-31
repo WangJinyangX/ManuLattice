@@ -4,3 +4,4 @@ services:
       context: ./agent
       additional_contexts:
         project_legal: .
+        maintained_native: ${MANULATTICE_MAINTAINED_NATIVE_CONTEXT:?provide the reviewed two-file maintained native dependency context}

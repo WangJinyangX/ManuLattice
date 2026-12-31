@@ -16,8 +16,18 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const flags = process.argv.slice(2)
 const imagesMode = flags.includes('--images')
 const evaluation = flags.includes('--agent-eval')
+const coldReadinessOnly = flags.includes('--cold-start-readiness')
 const requestedAgent = flags.find(flag => flag === '--agent-stub' || flag === '--agent-model')
-assert.equal(flags.length, Number(imagesMode) + Number(evaluation) + Number(Boolean(requestedAgent)), 'Unknown source verification mode')
+const resumeFlag = flags.find(flag => flag.startsWith('--resume-baseline='))
+const resumeBaseline = resumeFlag?.slice('--resume-baseline='.length)
+const targetedFlag=flags.find(flag=>flag.startsWith('--targeted-regression='))
+const targetedRegression=targetedFlag?.slice('--targeted-regression='.length)
+if (targetedFlag) assert.ok(!resumeFlag && imagesMode && evaluation && requestedAgent==='--agent-model'
+  && /^manulattice-source-[0-9a-f]{8}:[0-9a-f]{64}$/.test(targetedRegression), 'Invalid exact targeted regression')
+if (resumeFlag) assert.ok(imagesMode && evaluation && requestedAgent === '--agent-model'
+  && /^manulattice-source-[0-9a-f]{8}:[0-9a-f]{64}$/.test(resumeBaseline), 'Invalid exact live resume baseline')
+if (coldReadinessOnly) assert.ok(imagesMode && requestedAgent==='--agent-stub' && !evaluation && !resumeFlag && !targetedFlag, 'Readiness-only verification requires isolated images and synthetic Agent')
+assert.equal(flags.length, Number(imagesMode) + Number(evaluation) + Number(Boolean(requestedAgent)) + Number(Boolean(resumeFlag)) + Number(Boolean(targetedFlag)) + Number(coldReadinessOnly), 'Unknown source verification mode')
 const dotenv = join(root, '.env')
 const localEnv = requestedAgent === '--agent-model' && existsSync(dotenv) ? parseEnv(readFileSync(dotenv, 'utf8')) : {}
 const { LLM_API_KEY: modelKey, MANULATTICE_AGENT_TOKEN: _dailyToken, ...baseEnv } = { ...localEnv, ...process.env }
@@ -213,12 +223,14 @@ try {
   assert.match(compose([...init, 'bootstrap', 'bootstrap', 'east', '更名东厂', 'Asia/Shanghai', 'east-admin'],
     { capture: true, expectedFailure: true }), /different initialization parameters/)
 
-  if (evaluation) {
+  if (coldReadinessOnly) {
+    console.log('Free readiness-only verification; browser and model evaluation are not repeated.')
+  } else if (evaluation) {
     const fixture = readFileSync(join(root, 'agent', 'evaluation', 'agent-eval-fixture.sql'), 'utf8')
     compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       { capture: true, input: fixture })
     await evaluateInvestigations({ root, url, project, compose, docker, liveModels, env, scratch,
-      password: values['bootstrap-password'] })
+      password: values['bootstrap-password'], resumeBaseline, targetedRegression })
   } else {
     const results = join(verificationDirectory, 'browser')
     const browser = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--output', results], {
@@ -233,13 +245,65 @@ try {
     assert.equal(browser.status, 0, 'Browser acceptance failed')
   }
 
+  // Verify the production health gate with a target-owned non-production API
+  // interruption, not a CSRF/login probe as a recurring container health check.
+  // A runtime stop is deliberate here: Compose dependency restart behavior is
+  // separately tested by the explicitly changed synthetic configuration below.
+  if (coldReadinessOnly || (imagesMode && requestedAgent === '--agent-stub' && !evaluation)) {
+    const api = compose(['ps', '-q', 'api'], { capture: true }).trim()
+    const currentWeb = compose(['ps', '-q', 'web'], { capture: true }).trim()
+    const state = id => JSON.parse(docker(['inspect','--format','{{json .State}}',id], output))
+    for (const id of [api,currentWeb]) assert.equal(docker(['inspect','--format','{{index .Config.Labels "com.docker.compose.project"}}',id],output),project)
+    const ports=JSON.parse(docker(['inspect','--format','{{json .NetworkSettings.Ports}}',currentWeb],output))
+    assert.ok(!ports?.['8081/tcp']?.length, 'Internal Web readiness must not publish a host port')
+    const localReady=()=>docker(['exec',currentWeb,'wget','-q','-O','-','http://127.0.0.1:8081/ready'],output)
+    assert.equal(JSON.parse(localReady()).status,'UP')
+    const initial=state(currentWeb)
+    assert.equal(initial.Health?.Status,'healthy')
+    const publicInternal=await fetch(url+'/internal/ready',{signal:AbortSignal.timeout(5000)})
+    assert.equal(publicInternal.status,404);await publicInternal.body?.cancel()
+    docker(['stop',api])
+    const staticDuringDown=await fetch(url+'/',{signal:AbortSignal.timeout(5000)})
+    assert.equal(staticDuringDown.status,200,'Static Web must remain independently reachable')
+    await staticDuringDown.body?.cancel()
+    const unavailable=docker(['exec',currentWeb,'wget','-S','-O','/dev/null','http://127.0.0.1:8081/ready'],{capture:true,expectedFailure:true})
+    const dynamicFailure=unavailable.match(/HTTP\/1\.[01]\s+(50[234])\b/)
+    assert.ok(dynamicFailure,'Expected an actual gateway/unavailable HTTP response from the live private readiness listener')
+    const until=Date.now()+65000
+    let unhealthy
+    do {
+      unhealthy=state(currentWeb).Health
+      if(unhealthy?.Status==='unhealthy')break
+      await new Promise(resolve=>setTimeout(resolve,1000))
+    } while(Date.now()<until)
+    assert.equal(unhealthy?.Status,'unhealthy','Web health must observe repeated actual API-readiness failures')
+    assert.ok(unhealthy.Log?.some(row=>row.ExitCode!==0),'Expected actual failing health probe')
+    console.log('Actual API down: static SPA 200, private dynamic readiness '+dynamicFailure[1]+', Web unhealthy.')
+    const alternate={...env,MANULATTICE_MODEL_NAME:'synthetic-cold-recovery-alternate',
+      MANULATTICE_MODEL_TARIFF:JSON.stringify({model:'synthetic-cold-recovery-alternate',currency:'USD',source:'Synthetic readiness test',asOf:'2026-12-10',input:'2',cachedInput:'0.5',output:'4'})}
+    // A Compose-controlled dependency change must refresh Web's process and
+    // upstream connections. The alternate provider remains the same local stub.
+    compose(['up','-d','--no-build','--wait','--wait-timeout','90'],{environment:alternate})
+    const apiAfter=compose(['ps','-q','api'],{capture:true}).trim()
+    const webAfter=compose(['ps','-q','web'],{capture:true}).trim()
+    assert.notEqual(apiAfter,api,'Expected actual API replacement after explicit configuration change')
+    const healthy=state(webAfter)
+    assert.equal(healthy.Health?.Status,'healthy')
+    assert.notEqual(healthy.StartedAt,initial.StartedAt,'Compose dependency update must refresh Web process')
+    assert.equal(JSON.parse(docker(['exec',webAfter,'wget','-q','-O','-','http://127.0.0.1:8081/ready'],output)).status,'UP')
+    const active=await fetch(url+'/api/v1/session/csrf',{signal:AbortSignal.timeout(5000)})
+    assert.equal(active.status,200,'Recovered Web must reach real API through public route');await active.body?.cancel()
+    console.log('Actual Compose dependency replacement refreshed Web; dynamic readiness and public CSRF succeeded.')
+  }
+
   compose(['up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '90', 'db'])
   compose(['up', '-d', '--wait', '--wait-timeout', '90'])
   assert.equal(compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'manulattice_ops', '-d', 'manulattice',
     '-Atqc', 'SELECT count(*) FROM app.installation'], { capture: true }).trim(), '3')
   const current = await fetch(url + '/api/v1/session/csrf', { signal: AbortSignal.timeout(5000) })
   assert.equal(current.status, 200)
-  console.log(`${imagesMode ? 'Image' : 'Source'} installation, cold-start and ${evaluation ? 'Agent evaluation' : 'browser acceptance'} passed.`)
+  await current.body?.cancel()
+  console.log(`${imagesMode ? 'Image' : 'Source'} installation, cold-start and ${coldReadinessOnly ? 'Web readiness' : evaluation ? 'Agent evaluation' : 'browser acceptance'} passed.`)
 } finally {
   process.off('exit', cleanup)
   cleanup()

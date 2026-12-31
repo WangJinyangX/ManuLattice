@@ -119,7 +119,15 @@ export function prepareDatabase(ref = databaseReference(), onReserved) {
   onReserved?.(directory)
   writeFileSync(join(directory, 'attempt.json'), JSON.stringify({ image: ref, recipeInputs: databaseRecipeInputs(), promotionAllowed: false }, null, 2), { flag: 'wx' })
   try {
-    docker(['build', '--platform', 'linux/amd64', '--tag', ref, recipe])
+    if (process.env.MANULATTICE_BUILD_RUN) {
+      const out = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+        ['-B', join(root, 'scripts', 'build_candidate_stages.py'), 'db', '--db-ref', ref],
+        { cwd: root, stdio: 'inherit' })
+      if (out.error) throw out.error
+      assert.equal(out.status, 0, 'Could not export the same-build DB stages')
+    } else {
+      docker(['build', '--platform', 'linux/amd64', '--tag', ref, recipe])
+    }
     const identity = inspectDatabase(ref)
     const scannerPresent = spawnSync('docker', ['image', 'inspect', scanner], { cwd: root, stdio: 'ignore' })
     if (scannerPresent.error) throw scannerPresent.error

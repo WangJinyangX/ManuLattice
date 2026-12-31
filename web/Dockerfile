@@ -1,11 +1,17 @@
-FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS build
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend-build
 WORKDIR /build
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+COPY package.json package-lock.json npm-materials.mjs ./
+# BuildKit mounts only this ignored, public, individually verified lock archive context.
+RUN --mount=type=bind,source=.npm-materials,target=/npm-materials,readonly \
+    node npm-materials.mjs seed /npm-materials /build/npm-materials-evidence.json \
+    && npm ci --offline --cache=/root/.npm --no-audit --no-fund
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src src
 RUN npm run build
-RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+
+# Keep the actual installed development tree addressable for the candidate-stage scan.
+FROM frontend-build AS build
+RUN npm prune --offline --cache=/root/.npm --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm pkg delete devDependencies \
     && npm sbom --sbom-format=spdx > /web-production.spdx.json \
     && mkdir -p /third-party \

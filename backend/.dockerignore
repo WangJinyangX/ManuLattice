@@ -5,6 +5,12 @@
 !pom.xml
 !docker/
 !docker/HttpHealthProbe.java
+!docker/maven-materials.sh
+!docker/maven-materials.tsv
+!.maven-materials/
+.maven-materials/**
+!.maven-materials/.gitignore
+!.maven-materials/*.jar
 !src/
 !src/main/
 !src/main/**
