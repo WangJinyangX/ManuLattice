@@ -184,8 +184,9 @@ def main():
         total+=sum(counts.values())
     if info['targets']['web-frontend-build']['npmMaterials']['archiveReceiptSha256']!=info['targets']['web-build']['npmMaterials']['archiveReceiptSha256']:
         raise ValueError("Web stages differ on their actual official archive input")
-    if info['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=info['targets']['agent-final']['pythonPhysical']['appFileSHA256']:
-        raise ValueError("Actual Agent installed files differ across the build-to-final COPY")
+    if (info['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=info['targets']['agent-final']['pythonPhysical']['appFileSHA256'] or
+        info['targets']['agent-build']['pythonPhysical']['maintainedNoticeSHA256']!=info['targets']['agent-final']['pythonPhysical']['maintainedNoticeSHA256']):
+        raise ValueError("Actual Agent installed files differ across the build-to-final COPY or maintained source/NOTICE bytes")
     for key,data in dbs.items():
         if load(cache/key/"metadata.json")!=data["metadata"] or sha(cache/key/data["file"])!=data["sha256"]:
             raise ValueError("Scanner database changed mid-batch")

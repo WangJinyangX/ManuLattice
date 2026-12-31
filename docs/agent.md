@@ -22,9 +22,13 @@ docker compose -p manulattice-demo -f compose.yaml -f deploy/compose/compose.ima
 源码实例在自己的 `.env` 中补充模型配置，保留[源码启动](deployment.md#源码启动)中的端口、凭据目录和本地镜像标签。
 
 ```sh
+python3 -B scripts/prepare_maintained_native.py && \
+export MANULATTICE_MAINTAINED_NATIVE_CONTEXT=.local/release/maintained-native/verified-900b7c6f && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml build db api web agent && \
 docker compose -p manulattice-source-dev -f compose.yaml -f deploy/compose/compose.source.yaml -f deploy/compose/compose.agent.yaml -f deploy/compose/compose.agent.source.yaml up -d --no-build --wait
 ```
+
+Agent 源码构建使用[仓库维护的原生依赖配套资产](https://github.com/WangJinyangX/ManuLattice/releases/tag/native-pydantic-core-2.50.5-jy10.1)，而不是从 PyPI 下载原版 pydantic-core wheel。上面的准备命令会复用本机已经存在的两件精确文件；否则从同一公开依赖专用 prerelease 取得对应源码/NOTICE 与维护 wheel，并核对固定长度与 SHA-256。准备失败时不要继续构建，也不要用不同版本或缺少对应源码的 wheel 替代。Windows PowerShell 中使用 python -B scripts/prepare_maintained_native.py，并设置 $env:MANULATTICE_MAINTAINED_NATIVE_CONTEXT 为 .local/release/maintained-native/verified-900b7c6f。镜像方式启动不需要这些源码构建输入。
 
 ### 调查如何取证
 

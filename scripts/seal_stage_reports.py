@@ -127,8 +127,9 @@ def collect(root, source, version):
         if sum(result['counts'].values())!=0:raise ValueError('Known active finding in the candidate')
     if index['targets']['web-frontend-build']['npmMaterials']['archiveReceiptSha256']!=index['targets']['web-build']['npmMaterials']['archiveReceiptSha256']:
         raise ValueError('Reopened Web stages differ on their actual original public archive inputs')
-    if index['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=index['targets']['agent-final']['pythonPhysical']['appFileSHA256']:
-        raise ValueError('Reopened Agent build-to-final application bytes differ')
+    if (index['targets']['agent-build']['pythonPhysical']['appFileSHA256']!=index['targets']['agent-final']['pythonPhysical']['appFileSHA256'] or
+        index['targets']['agent-build']['pythonPhysical']['maintainedNoticeSHA256']!=index['targets']['agent-final']['pythonPhysical']['maintainedNoticeSHA256']):
+        raise ValueError('Reopened Agent build-to-final application bytes differ or maintained source/NOTICE bytes')
     return {'source':source,'version':version,'targets':len(need),'privateFiles':records,'stageIndexSha256':records['scan/index.json']['sha256']}
 
 def verify_archive(path,receipt):

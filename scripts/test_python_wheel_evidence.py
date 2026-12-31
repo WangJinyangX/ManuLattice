@@ -39,6 +39,12 @@ class ExactInstallerTests(unittest.TestCase):
         for invalid in (dict(row,url=row['url'].replace('files.pythonhosted.org','untrusted.invalid')),dict(row,sha256='bad'),dict(row,url=row['url']+'?different')):
             with self.assertRaises(ValueError):installer.wheel_identity(invalid)
 
+    def test_exact_owner_maintained_core_role(self):
+        fixed=installer.MAINTAINED_CORE;self.assertEqual(installer.wheel_identity(fixed),fixed['filename'])
+        for item in (dict(fixed,version='2.50.5'),dict(fixed,origin='pypi'),dict(fixed,companion={**fixed['companion'],'sha256':'0'*64}),dict(fixed,filename='../escape.whl')):
+            with self.assertRaises(ValueError):installer.wheel_identity(item)
+        self.assertEqual(evidence.lock_sets(LOCK)[0]['pydantic-core'],fixed)
+
     def test_archive_path_and_pip_alias_rejected(self):
         data=io.BytesIO()
         with zipfile.ZipFile(data,'w') as archive:archive.writestr('../unexpected.txt','test')
@@ -69,14 +75,31 @@ class PhysicalWheelProofTests(unittest.TestCase):
         def materials(values):return {n:{'name':n,'version':r['version'],'file':r['filename'],'sha256':r['sha256'],'size':r['size'],'licenseFiles':{'LICENSE':'f'*64}} for n,r in values.items()}
         self.app_rows=rows(self.apps);self.tool_rows=rows(self.tools);self.files={p:'sha256:'+v['sha256'] for p,v in self.app_rows.items()}
         self.report={'sourceLockSha256':'sha256:'+hash_bytes(LOCK),'environment':{'sys_platform':'linux','python_version':'3.13','platform_machine':'x86_64'},'installed':{'versions':{n:r['version'] for n,r in self.apps.items()},'files':self.files},'wheels':materials(self.apps),'tools':materials(self.tools)}
+        core=evidence.MAINTAINED_CORE;co=core['companion'];files={'manifest.json':co['manifestSha256'],'NOTICE-ROLES.json':co['noticeRolesSha256'],'REBUILD.md':co['rebuildSha256'],'sbom/native-graft.cdx.json':co['nativeSBOMSha256']}
+        files.update({f'notices/bodies/{i:064x}':f'{i:064x}' for i in range(59)})
+        files.update({'pydantic/LICENSE':'2afdd30d54b4d62b6f488a6bcc1546e84ec5061f13f4209c03d012348783795a','gcc/licenses/COPYING.RUNTIME':'9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74','gcc/licenses/COPYING3':'8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903','gcc/licenses/COPYING':'231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c','gcc/licenses/COPYING.LIB':'a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861'})
+        self.report['maintainedSourceCompanion']={'wheelSHA256':core['sha256'],'sourceCompanionSHA256':co['sha256'],'sourceCompanionBytes':co['size'],'sourceCompanionFilename':co['filename'],'manifestSHA256':co['manifestSha256'],'nativeSBOMSHA256':co['nativeSBOMSha256'],'noticeRoles':157,'noticeBodyFiles':59,'files':files}
         def envelope(raw):return {'sha256':hash_bytes(raw),'base64':base64.b64encode(raw).decode()}
         self.envelope=envelope
-        self.build={'appRows':self.app_rows,'appFiles':self.files,'toolRows':self.tool_rows,'wheels':{r['filename']:{'size':r['size'],'sha256':r['sha256']} for r in list(self.apps.values())+list(self.tools.values())},'installerReport':envelope(json.dumps(self.report).encode())}
+        self.build={'appRows':self.app_rows,'appFiles':self.files,'toolRows':self.tool_rows,'wheels':{r['filename']:{'size':r['size'],'sha256':r['sha256']} for r in list(self.apps.values())+list(self.tools.values())},'installerReport':envelope(json.dumps(self.report).encode()),'maintainedNoticeFiles':files}
         self.final={**self.build,'toolRows':{},'wheels':{},'installerReport':None}
 
     def test_build_final_exact_count_and_same_files(self):
         b=evidence.proof(LOCK,self.build,'agent-build');f=evidence.proof(LOCK,self.final,'agent-final')
         self.assertEqual((b['appDistributions'],b['toolDistributions'],b['wheelOriginals']),(17,2,19));self.assertEqual((f['appDistributions'],f['toolDistributions'],f['wheelOriginals']),(17,0,0));self.assertEqual(b['appFileSHA256'],f['appFileSHA256']);self.assertEqual(len(evidence.expected_coordinates(self.build)),19)
+
+    def test_maintained_notice_physical_body_or_copy_missing_or_changed_rejected(self):
+        b=evidence.proof(LOCK,self.build,'agent-build');f=evidence.proof(LOCK,self.final,'agent-final')
+        self.assertEqual((b['maintainedNoticeFiles'],f['maintainedNoticeFiles']),(68,68));self.assertEqual(b['maintainedNoticeSHA256'],f['maintainedNoticeSHA256'])
+        for stage,original in (('agent-build',self.build),('agent-final',self.final)):
+            for action in ('missing','changed','extra'):
+                actual=copy.deepcopy(original);n='gcc/licenses/COPYING.RUNTIME'
+                if action=='missing':actual['maintainedNoticeFiles'].pop(n)
+                elif action=='changed':actual['maintainedNoticeFiles'][n]='0'*64
+                else:actual['maintainedNoticeFiles']['unexpected']='0'*64
+                with self.assertRaises(ValueError):evidence.proof(LOCK,actual,stage)
+        bad=copy.deepcopy(self.build);rep=copy.deepcopy(self.report);rep['maintainedSourceCompanion']['files']['gcc/licenses/COPYING.RUNTIME']='0'*64;bad['installerReport']=self.envelope(json.dumps(rep).encode())
+        with self.assertRaises(ValueError):evidence.proof(LOCK,bad,'agent-build')
 
     def test_original_wheel_missing_substituted_extra_is_rejected(self):
         wheel=next(iter(self.build['wheels']))

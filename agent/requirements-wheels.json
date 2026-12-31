@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "python": "3.13",
   "os": "linux",
   "cpu": "x86_64",
@@ -98,10 +98,20 @@
     },
     {
       "name": "pydantic-core",
-      "version": "2.50.5",
-      "url": "https://files.pythonhosted.org/packages/6b/8f/0106ea256e51e9b0d21c8aa7b32091d5f8869597282c5c09a7144f2208bc/pydantic_core-2.50.5-cp313-cp313-musllinux_1_1_x86_64.whl",
-      "sha256": "b9348cfd798b8199d34da5258becf2fc8f5e4e7a3b51da30c34b81b996a07b34",
-      "size": 2501611
+      "version": "2.50.5+jy10.1",
+      "origin": "owner-maintained-source",
+      "filename": "pydantic_core-2.50.5+jy10.1-cp313-cp313-musllinux_1_2_x86_64.whl",
+      "sha256": "900b7c6f3b59766fd2c9920c386d26d93eac8c23815515693c52f9007bac7988",
+      "size": 2377340,
+      "companion": {
+        "filename": "pydantic_core-2.50.5+jy10.1-source-notices.zip",
+        "size": 111085004,
+        "sha256": "be09264a557053e81cbd886d079709dd61cc2c2ab5459ea03d14e8a99c3f8ced",
+        "manifestSha256": "a57498f1a9347b47d60dbe256d7d525c80d9c2c57ee1a7de6a8ddb11384676d8",
+        "noticeRolesSha256": "04eff3368d3fd2032930aa78984841697838af86355a1c1e90bee9e41741dd3e",
+        "rebuildSha256": "f1c8096af10daa13b6a6b5455c3ee036cfc73137a5bde61315459776b11f9fb7",
+        "nativeSBOMSha256": "0138f36675baf74ccdabb08a7ee633bea30af94f2951f93d8e1bb85f8e34d576"
+      }
     },
     {
       "name": "starlette",

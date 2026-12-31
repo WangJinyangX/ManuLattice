@@ -18,6 +18,9 @@ runs:
           exit 1
         fi
         mkdir -p .local/release
+        maintained_native_context=$(python3 -B scripts/prepare_maintained_native.py)
+        export MANULATTICE_MAINTAINED_NATIVE_CONTEXT="$maintained_native_context"
+        printf 'MANULATTICE_MAINTAINED_NATIVE_CONTEXT=%s\n' "$maintained_native_context" >> "$GITHUB_ENV"
         for component in api web agent; do
           ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manulattice-${component}:${RELEASE_VERSION}"
           printf 'MANULATTICE_%s_IMAGE=%s\n' "${component^^}" "$ref"

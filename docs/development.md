@@ -41,6 +41,8 @@ $env:MANULATTICE_DB_IMAGE_ID = docker image inspect --format "{{.Id}}" $env:MANU
 if ($LASTEXITCODE -ne 0) { throw "数据库镜像身份检查失败" }
 ```
 
+若从源码构建 Agent（而非 --images），先按 [Agent 源码启动](agent.md) 的准备命令取得并校验同一维护 wheel 和对应源码/NOTICE，并设置 MANULATTICE_MAINTAINED_NATIVE_CONTEXT。已校验的本地目录可直接复用；仅构建 API/Web 或验证已有镜像无需获取这两件输入。
+
 `node scripts/verify-source.mjs --agent-stub` 用模型替身验证两类调查。获得模型授权并配置本地 `.env` 后，`node scripts/verify-source.mjs --agent-model` 在同一套合成样板上各执行一次真实请求。要验证指定镜像，先拉取镜像，再将 `MANULATTICE_API_IMAGE`、`MANULATTICE_WEB_IMAGE` 和 `MANULATTICE_AGENT_IMAGE` 导出到当前 Shell，运行 `node scripts/verify-source.mjs --images --agent-model`。 镜像验证模式还须先按上方步骤完成数据库构建及原扫描并设置 `MANULATTICE_DB_IMAGE`、`MANULATTICE_DB_IMAGE_ID`；验证过程中不会重建或替换该数据库。
 
 ### 构建阶段与交付输入的对应关系

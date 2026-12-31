@@ -111,12 +111,31 @@ def stage(ref):
     finally:subprocess.run(['docker','rm','-v',cid],check=True,stdout=subprocess.DEVNULL)
 
 
-def files(cid,path,visit):
+def strict_inventory_member(item,path,nodes,seen):
+    # The new maintained license directory is a complete actual ordinary tree.
+    # Accept Docker tar's explicit root and optional leading ./ only.
+    n=item.name
+    if n.startswith("./"):n=n[2:]
+    if item.isdir() and n.endswith("/"):n=n[:-1]
+    pp=PurePosixPath(n)
+    if not n or pp.is_absolute() or pp.as_posix()!=n or ".." in pp.parts or chr(92) in n or ":" in n or any(ord(c)<32 or ord(c)==127 for c in n) or pp.parts[0]!=PurePosixPath(path).name:
+        raise ValueError('Unexpected maintained license inventory path')
+    if n in seen or (not item.isfile() and not item.isdir()) or (item.isdir() and item.size!=0) or item.issparse():
+        raise ValueError('Unexpected maintained license inventory type or duplicate')
+    seen.add(n)
+    for i in range(1,len(pp.parts)+1):
+        p='/'.join(pp.parts[:i]);k=p.casefold();kind='dir' if i<len(pp.parts) or item.isdir() else 'file'
+        if k in nodes and nodes[k]!=(p,kind):raise ValueError('Maintained license path collision')
+        nodes[k]=(p,kind)
+    return pp
+
+def files(cid,path,visit,strict_tree=False):
+    nodes={};seen=set()
     with subprocess.Popen(['docker','cp',f'{cid}:{path}','-'],stdout=subprocess.PIPE) as cp:
         try:
             with tarfile.open(fileobj=cp.stdout,mode='r|*') as tar:
                 for item in tar:
-                    pp=PurePosixPath(item.name)
+                    pp=strict_inventory_member(item,path,nodes,seen) if strict_tree else PurePosixPath(item.name)
                     if pp.is_absolute() or '..' in pp.parts or not pp.parts:raise ValueError('Unexpected inventory path')
                     if item.isfile():visit(pp.parts[1:],tar,item)
         finally:cp.stdout.close()
@@ -238,7 +257,7 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
             if name=='web-frontend-build' and not {'vite','typescript'}<={x[1] for x in expected}:raise ValueError('Missing frontend development tools')
         elif name in ('agent-build','agent-final'):
             if python_rows is None:raise ValueError('Require physical Python wheel/output inventory')
-            python_rows.update(appRows={},appFiles={},toolRows={},wheels={},installerReport=None)
+            python_rows.update(appRows={},appFiles={},toolRows={},wheels={},installerReport=None,maintainedNoticeFiles={})
             def meta(parts,raw,group):
                 headers=BytesHeaderParser().parsebytes(raw);path='/'.join(parts)
                 if path in group:raise ValueError('Duplicate physical Python metadata')
@@ -254,6 +273,9 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
             files(cid,'/opt/requirements',visit)
             locked={(norm('pypi',a),b) for line in (root/'agent/requirements.txt').read_text('utf8').splitlines()
                     if line.strip() and not line.startswith('#') for a,b in [line.strip().split('==')]}
+            core=python_wheels.MAINTAINED_CORE
+            if ('pydantic-core','2.50.5') not in locked:raise ValueError('Unexpected original core requirement')
+            locked.remove(('pydantic-core','2.50.5'));locked.add(('pydantic-core',core['version']))
             if {(r['name'],r['version']) for r in python_rows['appRows'].values()}!=locked:
                 raise ValueError('Installed Python tree differs from exact requirements')
             def unexpected_pip(parts,tar,item):
@@ -275,6 +297,12 @@ def inventory(name,image,root,siblings=None,maven_poms=None,npm_rows=None,maven_
                 files(cid,'/opt/agent-build-tools/tool-root',tool_meta)
                 files(cid,'/opt/agent-build-tools/wheels',raw_wheel)
                 files(cid,'/opt/agent-build-tools/installer-inputs.json',report)
+            def notice(parts,tar,item):
+                path='/'.join(parts)
+                if not path or path in python_rows['maintainedNoticeFiles']:raise ValueError('Duplicate maintained license file')
+                python_rows['maintainedNoticeFiles'][path]=hashlib.sha256(small(tar,item,limit=1024*1024)).hexdigest()
+            notice_root='/opt/maintained-native-notices' if name=='agent-build' else '/usr/share/licenses/manulattice/maintained-pydantic-core'
+            files(cid,notice_root,notice,strict_tree=True)
             python_wheels.proof((root/'agent/requirements-wheels.json').read_bytes(),python_rows,name)
             expected.update(python_wheels.expected_coordinates(python_rows))
         elif name=='api-build':
