@@ -1,0 +1,59 @@
+{
+  "arch": "x86_64",
+  "branch": "3.24",
+  "bytes": 892013,
+  "effectiveElfBytes": 1664912,
+  "effectiveElfSHA256": "e11d05713874376efe356ff056679d86ef27ed04a527e08e65ec6ff5e0396cae",
+  "filename": "sqlite-libs-3.54.1-r2.apk",
+  "license": "blessing",
+  "licenseMember": {
+    "actualBytes": 3850,
+    "actualSHA256": "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
+    "actualZipCRCChecked": true,
+    "member": "sqlite-src-3540100/LICENSE.md"
+  },
+  "officialIndexQ1": "Q10h5Iz7AeVD1l9B+ssrvrCLFTRb0=",
+  "officialRecipeSHA256": "4a65cf5bb5daaf443f723a70cef891949edc224b17def4f7385344ba221e0199",
+  "officialURL": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.54.1-r2.apk",
+  "origin": "sqlite",
+  "package": "sqlite-libs",
+  "priorInstalledVersion": "3.54.1-r1",
+  "schema": "manulattice.api-runtime-single-alpine-apk-lock.v1",
+  "sha256": "93d16d4a173b7aedc8942e3601a097ecab66968d51ab6b7155e9e5052836f64e",
+  "sourceCommit": "c8c8b7b2a136ace03f105eb46d0004b03bf2a18c",
+  "sourceMembers": [
+    {
+      "bytes": 3332984,
+      "name": "sqlite-autoconf-3540100.tar.gz",
+      "sha256": "926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e",
+      "sha512": "3df4348f54f5cd0554eec6d91e1d08a70535b7b78f497b2c6f24910b5087f6ef70483c9e35fa388bd8f38483cb8d1cb84e98ccdd58b9f525a10e0cf48c8c6742",
+      "url": "https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz"
+    },
+    {
+      "bytes": 14899528,
+      "name": "sqlite-src-3540100.zip",
+      "sha256": "387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b",
+      "sha512": "1c728b93da228d2c135096a5896728934d7d3eda4bdaa2dd05bb02812691ed56c8a4a9181b3b00215f5849d5cd8a191a7cbbc132f11b1fa2ebb6f8abaa92c677",
+      "url": "https://www.sqlite.org/2026/sqlite-src-3540100.zip"
+    },
+    {
+      "bytes": 4472,
+      "name": "CVE-2026-119586.patch",
+      "sha256": "46e7e7b7a337c404363e8129ff904dabfde5c01a45bcb9b54c08354c84efd84f",
+      "sha512": "1a09139af3aa64ee0646faf3cad150a8bc248ae564a09eec8d9b0997a725157dd94d89f888223b7a8ae89137ec454e9f9b0678da909ac9bb9e549164c0dacb0c"
+    },
+    {
+      "bytes": 2291,
+      "name": "CVE-2026-154740.patch",
+      "sha256": "01e44d32200f9e92cfbe41ee3ddf97db0385c1ca8e706c74791692afe2564782",
+      "sha512": "5cc4014941cc33f5d3e8adf50041787e3603ae32103b82d4710a644a80849424618bc241b9e295448035b5602817a8ec2ed83beea19ad777cadb76e7ef171d7d"
+    },
+    {
+      "bytes": 3316,
+      "name": "CVE-2026-154739.patch",
+      "sha256": "f0d0a46aa49819f93264d99665cde263e32945ff240750b03b0b104cfa06f5fa",
+      "sha512": "9afe992b0dd3ae2af7955ab8d708107b696730448c8f60801a2df85131928479b8e49aa07152f1f81f5c9275790b9d06aadca909319699ec7e21da6929bb1f70"
+    }
+  ],
+  "version": "3.54.1-r2"
+}

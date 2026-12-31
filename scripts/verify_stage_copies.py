@@ -23,6 +23,7 @@ SOURCE_EDGES = (
     ('backend/pom.xml','api-toolchain','/build/pom.xml'),
     ('backend/docker/maven-materials.sh','api-build','/build/maven-materials.sh'),
     ('backend/docker/maven-materials.tsv','api-build','/build/maven-materials.tsv'),
+    *((f'backend/docker/{name}','api-final',f'/usr/share/licenses/manulattice/sqlite-r2/{name}') for name in ('api-runtime-sqlite-lock.json','api-runtime-sqlite-NOTICE.md','api-runtime-sqlite-LICENSE.md')),
     *((f'agent/{name}','agent-build',f'/opt/agent/{name}') for name in ('requirements.txt','requirements.in','requirements-wheels.json','install-locked.py','remove-bundled-pip.py','upgrade-apk.sh','apk-retry-classifier.awk')),
     *((f'agent/{name}','agent-final',f'/opt/agent/{name}') for name in ('app.py','contracts.py','provider.py')),
     ('web/package-lock.json','web-frontend-build','/build/package-lock.json'),
