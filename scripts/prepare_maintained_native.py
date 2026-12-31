@@ -33,6 +33,72 @@ def require(ok, category):
         raise ValueError(category)
 
 
+# Diagnostics only: never print exception text, URLs, locations, credentials, or local paths.
+_MAINTAINED_FIXED_CATEGORIES = frozenset((
+    'maintained-asset-etag',
+    'maintained-asset-id',
+    'maintained-asset-identity',
+    'maintained-asset-length',
+    'maintained-asset-redirect',
+    'maintained-asset-roster',
+    'maintained-content-range',
+    'maintained-context-overwrite',
+    'maintained-metadata-duplicate-key',
+    'maintained-metadata-http',
+    'maintained-metadata-size',
+    'maintained-public-repository',
+    'maintained-range-overflow',
+    'maintained-range-resume-identity',
+    'maintained-release-identity',
+    'maintained-staging-roster',
+    'maintained-tag-identity',
+    'maintained-transport-interrupted',
+    'maintained-transport-path',
+    'maintained-transport-sha',
+))
+
+
+def safe_failure_category(error):
+    # Only an original fixed validator category or a bounded numeric HTTP status may escape.
+    if type(error) is ValueError and len(error.args) == 1 and isinstance(error.args[0], str):
+        category = error.args[0]
+        if category in _MAINTAINED_FIXED_CATEGORIES or re.fullmatch(
+                r"maintained-(?:asset|metadata)-http-[1-5][0-9]{2}", category):
+            return category
+    if isinstance(error, urllib.error.HTTPError):
+        code = error.code
+        return f"maintained-http-error-{code}" if type(code) is int and 100 <= code <= 599 else "maintained-http-error"
+    if isinstance(error, urllib.error.URLError):
+        if isinstance(error.reason, TimeoutError):
+            return "maintained-url-timeout"
+        if isinstance(error.reason, ssl.SSLError):
+            return "maintained-url-tls"
+        if isinstance(error.reason, ConnectionError):
+            return "maintained-url-connection"
+        return "maintained-url-transport"
+    if isinstance(error, TimeoutError):
+        return "maintained-timeout"
+    if isinstance(error, ssl.SSLError):
+        return "maintained-tls"
+    if isinstance(error, PermissionError):
+        return "maintained-permission"
+    if isinstance(error, FileNotFoundError):
+        return "maintained-file-missing"
+    if isinstance(error, FileExistsError):
+        return "maintained-file-exists"
+    if isinstance(error, ConnectionError):
+        return "maintained-connection"
+    if isinstance(error, http.client.HTTPException):
+        return "maintained-http-transport"
+    if isinstance(error, OSError):
+        return "maintained-os-error"
+    if isinstance(error, json.JSONDecodeError):
+        return "maintained-metadata-json"
+    if isinstance(error, (TypeError, KeyError, AttributeError)):
+        return "maintained-metadata-or-input-shape"
+    return "maintained-other-validation"
+
+
 def public_url(row):
     return f"https://github.com/{OWNER_REPO}/releases/download/{TAG}/" + urllib.parse.quote(row["filename"], safe="")
 
@@ -88,7 +154,7 @@ def metadata(opener, suffix):
                                         "X-GitHub-Api-Version": "2022-11-28",
                                         "User-Agent": "ManuLattice-maintained-dependency",
                                         "Cache-Control": "no-cache"}) as rsp:
-        require(rsp.code == 200, "maintained-metadata-http")
+        require(rsp.code == 200, f"maintained-metadata-http-{rsp.code}")
         body = rsp.read(512 * 1024 + 1)
         require(len(body) <= 512 * 1024, "maintained-metadata-size")
         return json.loads(body, object_pairs_hook=no_duplicates)
@@ -242,7 +308,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException) as error:
         # Do not print a signed URL, an arbitrary response, or a local traceback.
         print("Maintained native dependency verification failed; no fallback wheel is allowed.", file=sys.stderr)
+        print("Maintained native failure category: " + safe_failure_category(error), file=sys.stderr)
         sys.exit(1)

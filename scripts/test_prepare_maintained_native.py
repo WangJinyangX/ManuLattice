@@ -1,5 +1,9 @@
 import hashlib
+import http.client
 import io
+import json
+import ssl
+import urllib.error
 from pathlib import Path
 import tempfile
 import unittest
@@ -123,6 +127,40 @@ class PrepareMaintainedNativeTest(unittest.TestCase):
             row["sha256"] = "0" * 64
             with self.assertRaises(ValueError):
                 native.download(FakePublic(data), row, Path(temp) / "payload", chunk=4)
+
+    def test_safe_diagnostic_reports_only_fixed_category(self):
+        with self.assertRaises(ValueError) as failure:
+            native.require(False, "maintained-asset-identity")
+        self.assertEqual(native.safe_failure_category(failure.exception), "maintained-asset-identity")
+
+        class MetadataFailure:
+            def open(self, req, timeout):
+                return Response(b'secret-body-must-not-be-reported', 503, {})
+        with self.assertRaises(ValueError) as failure:
+            native.metadata(MetadataFailure(), "/releases/tags/" + native.TAG)
+        self.assertEqual(native.safe_failure_category(failure.exception), "maintained-metadata-http-503")
+
+        for error, expected in (
+            (ValueError("maintained-asset-http-502"), "maintained-asset-http-502"),
+            (urllib.error.HTTPError("https://example.invalid/?credential=private", 429, "private", None, None),
+             "maintained-http-error-429"),
+            (urllib.error.URLError(TimeoutError("private")), "maintained-url-timeout"),
+            (urllib.error.URLError(ssl.SSLError("private")), "maintained-url-tls"),
+            (PermissionError("private"), "maintained-permission"),
+            (FileNotFoundError("private"), "maintained-file-missing"),
+            (http.client.IncompleteRead(b'private'), "maintained-http-transport"),
+            (json.JSONDecodeError("private", "private", 0), "maintained-metadata-json"),
+            (KeyError("private"), "maintained-metadata-or-input-shape"),
+            (ValueError("https://example.invalid/?credential=private"), "maintained-other-validation"),
+            (ValueError("maintained-asset-http-502?token=private"), "maintained-other-validation"),
+            (ValueError("maintained-asset-http-999"), "maintained-other-validation"),
+            (urllib.error.URLError("https://example.invalid/?credential=private"), "maintained-url-transport"),
+        ):
+            category = native.safe_failure_category(error)
+            self.assertEqual(category, expected)
+            self.assertNotIn("private", category)
+            self.assertNotIn("https", category)
+            self.assertNotIn("?", category)
 
 
 if __name__ == "__main__":
