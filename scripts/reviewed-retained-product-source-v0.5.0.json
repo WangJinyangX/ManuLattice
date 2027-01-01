@@ -1,0 +1,88 @@
+{
+  "reviewedProductRoleSourceReuse": {
+    "agent": {
+      "configDigest": "sha256:dfd9dee87ae64d9e28eb0cbc9cec4c749406d210e5bd17bd7f2ce0a230cb9cc4",
+      "indexDigest": "sha256:353ceccbef690b6c2f9f9430c1d935bdcaf9e7ce955db780cbdb9129f24e37d2",
+      "orderedDiffIDs": [
+        "sha256:192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3",
+        "sha256:a35661cf0cbaf79efea1701b4030c2a44516d446bdcb1de081afa39422ddb928",
+        "sha256:e3abe7dd649e524bf88ab2ae2eb83a2071931aae76f81cbe647556336867af43",
+        "sha256:d94e5e9fc1a2cdd03a9322ed5aae8301d9707979e91ab43a15dad5cab5b690c5",
+        "sha256:543d5a6a113e734dbe94ed804fe12dd45c725f2746adfba0c81ebf71f60064af",
+        "sha256:bcdf4a07077faff6027faede12edc901c329f3d03a2b95adbcd3100fd987a60a",
+        "sha256:f7a272073db9358da31df8b06cc82a7ea950db9559d341cb0dd8539f2d43282d",
+        "sha256:9f09cd5cce3d8b58b57e59dc1a6009929299180cf5e116f187c732c451c39f2b",
+        "sha256:ea97135a046da297549a16932d6767cae4d9ec11ad5b87f65aff8a496f365328",
+        "sha256:dc9453183cf8974f30977d4c81710ed99c4c498c01ee8a2ac55cfd351665364c",
+        "sha256:7bdef96eb1c5680e4b2ab016060f13110be0251d64d73c1ce222035d0ec3cf8b"
+      ],
+      "roleInputPaths": [
+        "agent",
+        "LICENSE",
+        "THIRD_PARTY.md"
+      ],
+      "roleInputTreeRows": 19,
+      "roleInputTreeSHA256": "0dfea1ff988aa6f81826df9c656279efa14cb7661a5990465e214e18cbc96176",
+      "selectedManifestDigest": "sha256:ea9d804378f455b0f5267466404e21fa5c4a304a5c5ca4f36e3c38842c2af493",
+      "sourceRevision": "53412be5b8274ede82cd848fe98a30cff1f6532d"
+    },
+    "api": {
+      "configDigest": "sha256:c0d40a3a6f58a83929969fd10cc4779f1f2177394c00b95c6630b840adf0d07b",
+      "indexDigest": "sha256:c449cd3e4ec25a3dd715031503e7efbbe88abdc3d52646cbef39b28f8e0d16c3",
+      "orderedDiffIDs": [
+        "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+        "sha256:83f9fb88790005403a3b122e12296a335f5a1b1049102f177a2a38d5e2574164",
+        "sha256:824cf51ce17e39afa054d8617bea5679e46866208920f64e3408a88f90af8a5e",
+        "sha256:f42e7f2fb4efd761485e12883f9a3c1feb9dce63c763604cf59dfee27e25d352",
+        "sha256:4ef60dc20e69f16bb0f4f0632dd02f46e1e19a541475b2e3b52e6a50c2947e2c",
+        "sha256:4d2d49458bb7957f51a2ef720ecbbf8d0779bd192998246add295952cbbeb77c",
+        "sha256:f33cc87d9ff3faa882f6ee68a8c7a66a68c0286385b23e7129ae539298ed3590",
+        "sha256:d1167521fa87afbcdc225770e14ee0fba45078eccc5257043d04aa240c43d951",
+        "sha256:6e4f3a16f927358888e503966d68b2228e0be1218554e4f7436055e409f36c15",
+        "sha256:40f9887e21c6a77223182b95e43cd50b6afe035ec67edc4dda90583d4ba54e58",
+        "sha256:6d0e67bee9d965ff093401b258dff1c14a382693a4eed6e9f627a5bf96a28a04"
+      ],
+      "roleInputPaths": [
+        "backend",
+        "LICENSE",
+        "THIRD_PARTY.md"
+      ],
+      "roleInputTreeRows": 78,
+      "roleInputTreeSHA256": "22b255c48908120b5aa0d9bc53ceb230dd4548e385b25ac52508490c8b61cc47",
+      "selectedManifestDigest": "sha256:056c976487802c80e05ac644b3410d8eee44441eab5d374212e857de74ab967a",
+      "sourceRevision": "5a8fff8168913ce3e3f97c89cdac2ff3ad4f2a12"
+    },
+    "web": {
+      "configDigest": "sha256:f94d6a2b1fec947686022c7a5266c865563d75fc2b4bb5437830855419f4345a",
+      "indexDigest": "sha256:5548d65f612e2d72818ae9e5318a9bcfcc6d191fba27852315075580850acbb9",
+      "orderedDiffIDs": [
+        "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+        "sha256:7afe5194397259cd3aa9936415667f54c125e28a64fd17dd59d1ea4663fa5d97",
+        "sha256:fb4eeab0813d51496dc1bcfaf898de32864527993a44e2f1fba9b23d5a6cb00b",
+        "sha256:e5f074e6c5f71d390809b84370187f0ecccd557344e4b92769f1f2b9a7cf80a3",
+        "sha256:0adef21feb58d084d08edc797e7cebdb9f88b17657086e500035c25035241db4",
+        "sha256:182e0545671103b1b3f6655386efb7a83414b78a2c381b049590e703fcece80e",
+        "sha256:e9e58b736279395d00047bd82467e0323edc99e5e7bea9be8f1aa65172d07b2b",
+        "sha256:f935031e0cf127166c045639f5c426a235118d1c909db94bdf8513fb4ff2e8b2",
+        "sha256:350325363635beac4d4d3f0ddd4557268a47ac68ad082ac8a674822001dad559",
+        "sha256:21dee02bdd446cf1f5489a44a095e1d59658366b25f87b266898a86ba9451b99",
+        "sha256:28b3ed0a39728f13a29165fe3ba08055fd0fe779c7bdef18e85a7ac3d5b9d4f6",
+        "sha256:ab5d6819f7f38cfb21830eccae1eb2108f550e504b54b4a01dba413952d2a5a9",
+        "sha256:14d39e7fa4251dc17f1defae51653cbabecbb83d8014c1046670aa25af3f0696",
+        "sha256:81fceef6b46c9d5c91d93e2d37945a6b198bc59a590d21c404708d04184721d1",
+        "sha256:893ee8f8862caa087a225fa63092881fed1e82046056f358369bce11fb8e560a"
+      ],
+      "roleInputPaths": [
+        "web",
+        "LICENSE",
+        "THIRD_PARTY.md"
+      ],
+      "roleInputTreeRows": 49,
+      "roleInputTreeSHA256": "9e89219be1c812e227f8412600f66b9f43b3de2835835456094c539ea81db629",
+      "selectedManifestDigest": "sha256:8872056f246515407ac22054e79485333602ddd50c80ce6cd0870c8a80978c59",
+      "sourceRevision": "53412be5b8274ede82cd848fe98a30cff1f6532d"
+    }
+  },
+  "schema": 1,
+  "version": "v0.5.0"
+}
