@@ -46,6 +46,44 @@ def exact_keys(value, keys, label):
 def positive_int(value):
     return type(value) is int and value > 0
 
+# This one audited v0.5.0 candidate keeps genuine original source labels/indexes.
+# Publication source is current protected main; only unchanged full role input trees
+# (including the exact project legal files) qualify for the fixed retained identities.
+RETAINED_V050_ROLE_POLICY_SHA256 = "c4df8aaab585caba03606df77ca63fe7c06749ffccf0cfcec2525be04c22b8ce"
+ROLE_INPUT_PATHS = {"api": ["backend", "LICENSE", "THIRD_PARTY.md"],
+                    "web": ["web", "LICENSE", "THIRD_PARTY.md"],
+                    "agent": ["agent", "LICENSE", "THIRD_PARTY.md"]}
+
+
+def require_candidate_source_revision(image, revision, selected_digest=None):
+    if revision == SOURCE:
+        return
+    require(VERSION == "v0.5.0", "Unexpected candidate source revision")
+    raw = Path(__file__).with_name("reviewed-retained-product-source-v0.5.0.json").read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == RETAINED_V050_ROLE_POLICY_SHA256, "Reviewed retained-role policy differs")
+    policy = json.loads(raw)
+    exact_keys(policy, {"schema", "version", "reviewedProductRoleSourceReuse"}, "retained-role policy")
+    require(policy["schema"] == 1 and policy["version"] == VERSION, "Unexpected retained-role version")
+    roles = policy["reviewedProductRoleSourceReuse"]
+    exact_keys(roles, set(COMPONENTS), "retained candidate roles")
+    component = image["component"]
+    require(component in ROLE_INPUT_PATHS, "Unknown retained candidate role")
+    role = roles[component]
+    exact_keys(role, {"sourceRevision", "indexDigest", "selectedManifestDigest", "configDigest", "orderedDiffIDs",
+                      "roleInputPaths", "roleInputTreeRows", "roleInputTreeSHA256"}, "retained role source proof")
+    require(role["sourceRevision"] == revision and HEX40.fullmatch(revision), "Original role source revision differs")
+    require(all(image[k] == role[k] for k in ("indexDigest", "configDigest", "orderedDiffIDs")), "Retained image provenance differs")
+    if selected_digest is not None:
+        require(selected_digest == role["selectedManifestDigest"], "Retained selected manifest differs")
+    require(role["roleInputPaths"] == ROLE_INPUT_PATHS[component], "Retained role input scope differs")
+    # Checkout is already the protected source commit verified by the publisher. Only
+    # current Git blob modes/identities/paths are necessary; no older image build or fetch.
+    tree_rows = subprocess.check_output(["git", "ls-tree", "-r", "-z", "--full-tree", SOURCE, "--", *role["roleInputPaths"]],
+                                        cwd=Path(__file__).resolve().parents[1])
+    require(tree_rows.count(b"\0") == role["roleInputTreeRows"] and hashlib.sha256(tree_rows).hexdigest() == role["roleInputTreeSHA256"],
+            "Current protected source role inputs differ from the retained build")
+
+
 def validate_asset(asset, *, candidate=False):
     exact_keys(asset, {"id", "name", "size", "sha256", "kind"}, "asset")
     require(positive_int(asset["id"]) and positive_int(asset["size"]), "Invalid release asset ID or size")
@@ -263,7 +301,8 @@ def verify_archive_graph(path, images):
             require(config["os"] == "linux" and config["architecture"] == "amd64" and config["rootfs"]["diff_ids"] == image["orderedDiffIDs"], "OCI platform/diff IDs mismatch")
             labels = config["config"]["Labels"]
             require(labels["org.opencontainers.image.source"] == "https://github.com/" + REPO and
-                    labels["org.opencontainers.image.revision"] == SOURCE and labels["org.opencontainers.image.version"] == VERSION, "Candidate source/version mismatch")
+                    labels["org.opencontainers.image.version"] == VERSION, "Candidate source/version mismatch")
+            require_candidate_source_revision(image, labels["org.opencontainers.image.revision"], platform[0]["digest"])
             require(len(manifest["layers"]) == len(image["orderedDiffIDs"]), "Candidate layer count differs")
             docker_entries = [x for x in legacy if x["RepoTags"] == [image["localRef"]]]
             require(len(docker_entries) == 1, "Unexpected legacy Docker tag")
@@ -290,7 +329,8 @@ def check_local_image(image, ref, env):
     require(actual["Id"] == image["configDigest"] or
             (actual["Id"] == image["indexDigest"] and actual.get("Descriptor", {}).get("digest") == image["indexDigest"]), "Loaded exact config/index identity differs")
     labels = actual["Config"]["Labels"]
-    require(labels["org.opencontainers.image.revision"] == SOURCE and labels["org.opencontainers.image.version"] == VERSION, "Loaded source/version differs")
+    require(labels["org.opencontainers.image.version"] == VERSION, "Loaded source/version differs")
+    require_candidate_source_revision(image, labels["org.opencontainers.image.revision"])
 
 def registry_manifest(repository, reference, env):
     # Only the three fixed project repositories, known version or reviewed immutable digests.
